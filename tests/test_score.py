@@ -33,6 +33,8 @@ def test_quote_matching_ignores_typography():
     assert quote_in_profile("from 2-3 days to 4-6 hours", profile)
     assert quote_in_profile("Cut report builds 12× faster", "Cut report builds 12x faster")
     assert not quote_in_profile("Cut report builds 13x faster", profile)
+    # A local model quoted "12×" as "12\x11x": the stray control character is dropped.
+    assert quote_in_profile("Cut report builds 12\x11x faster", profile)
 
 
 def test_rules_say_how_and_and_or_lists_are_met():

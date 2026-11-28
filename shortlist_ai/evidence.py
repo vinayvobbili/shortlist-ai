@@ -6,7 +6,9 @@ Used by the scorer (quotes from the whole profile) and by the years check (quote
 import re
 
 # Typography a model rewrites as plain ASCII when it quotes: "15×" comes back as "15x", "2–3 days" as "2-3 days".
-_PLAIN = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "×": "x", "–": "-", "—": "-", "−": "-",
+# A local model can also leave a stray control character where it dropped one ("15\x11x"): those are deleted.
+_CONTROL = {chr(c): None for c in [*range(0x20), 0x7f] if chr(c) not in "\t\n\r\v\f"}
+_PLAIN = str.maketrans({**_CONTROL,"’": "'", "‘": "'", "“": '"', "”": '"', "×": "x", "–": "-", "—": "-", "−": "-",
                         " ": " ", " ": " "})
 
 
