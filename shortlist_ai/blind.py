@@ -113,6 +113,14 @@ def _cleaner(resume: Resume):
     return clean
 
 
+def scrub_context(text: str, full_name: str = "") -> str:
+    """Extra facts given beside the resume (see pipeline.with_context), cleaned as the profile's free text is:
+    contact details, links and gendered words removed, and the candidate's name (when given) replaced. Running
+    it twice changes nothing more, so a caller can show exactly what the scorer will read."""
+    tokens = {t for t in re.split(r"[\s,.]+", full_name) if len(t) > 1}
+    return "\n".join(scrub(line, tokens) for line in text.strip().splitlines())
+
+
 @dataclass
 class Role:
     """One job as the blind profile shows it."""

@@ -249,6 +249,24 @@ compare scores only between runs with the same prompts, and rerun the [evaluatio
 before trusting one. Extractions are cached by prompt text, so an edited extraction prompt extracts
 afresh.
 
+## Facts beyond the resume
+
+A one-page resume leaves things out. `match_jobs` takes an optional `context`: plain text, a fact per
+line, that the candidate confirmed beyond the resume (a fact library's skills lines, a short digest of
+their projects). It goes into the blind profile as its own last section, cleaned like the rest (name,
+contact details, links and gendered words removed), so the scorer quotes it like any other line and
+every quote is still checked against what was sent. `with_context(profile, context, name)` returns that
+exact text, so a tool can show the candidate what will be sent before sending it.
+
+```python
+match_jobs(resume, jobs, backend, context="- Ran Spark jobs nightly for a reporting team")
+```
+
+From the command line, `shortlist jobs resume.pdf jobs/ --context facts.txt`. With no context (the
+default) the profile is the same as before. A score made with context means "the resume plus these
+facts": compare it only with scores made with the same context. Send only what you would put on a
+resume yourself: the context goes to whichever backend scores.
+
 ## Batch runs at half price
 
 For a big run nobody is waiting on, `BatchBackend` sends Claude's calls through the Message Batches API: half

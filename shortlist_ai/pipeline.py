@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .backends import Backend
-from .blind import blind_profile, blind_roles
+from .blind import blind_profile, blind_roles, scrub_context
 from .extract import Cache, extract_resume
 from .prefilter import bm25_rank
 from .prompts import resolve
@@ -26,6 +26,20 @@ def profile_for(resume: Resume, blind: bool = True) -> str:
     """Blind by default. Unblinded mode exists only to measure what blinding prevents."""
     profile = blind_profile(resume)
     return profile if blind else f"Name: {resume.full_name}\n{profile}"
+
+
+# What the scorer is told about extra facts given beside the resume (match_jobs' context).
+CONTEXT_HEADING = "Further facts the candidate confirmed, beyond the resume:"
+
+
+def with_context(profile: str, context: str | None, full_name: str = "") -> str:
+    """The blind profile with extra facts the candidate gave beside the resume (a fact library's lines, a digest of
+    their projects) as its own last section, cleaned like the rest (blind.scrub_context). The scorer quotes them
+    like any other line, and a quote is checked against the whole profile, so nothing is taken on trust that
+    isn't written there. No context, or a blank one: the profile as it is."""
+    if not context or not context.strip():
+        return profile
+    return f"{profile}\n\n{CONTEXT_HEADING}\n{scrub_context(context, full_name)}"
 
 
 def rank(job: JobSpec, resume_paths: list[Path], backend: Backend, *, cache: Cache | None = None,
@@ -105,19 +119,23 @@ class JobMatches:
 
 
 def match_jobs(resume_path: Path, jobs: dict[str, JobSpec], backend: Backend, *, cache: Cache | None = None,
-               workers: int = 1, progress=None, prompts: Mapping[str, str] | None = None) -> JobMatches:
+               workers: int = 1, progress=None, prompts: Mapping[str, str] | None = None,
+               context: str | None = None) -> JobMatches:
     """The reverse of rank(): one resume, many jobs, best fit first.
 
     Uses the same blind profile and scorer as rank(), so a (resume, job) score means the same
     thing in both directions. Scores are comparable across jobs because each is the weighted
     share of that job's requirements met; ties go to the job with more must-haves met.
     prompts: {name: text} in place of the defaults (see prompts.py), checked before any model call.
+    context: facts the candidate confirmed beyond the resume, as text, added to the profile the scorer reads (see
+    with_context). Scores made with it mean "resume plus these facts": compare them only with scores made with
+    the same context. The resume is still extracted on its own, so its extraction cache is shared.
     """
     progress = progress or (lambda msg: None)
     prompts = resolve(prompts)
     progress(f"extract  {resume_path.stem}")
     extracted = extract_resume(resume_path, backend, cache, prompts)
-    profile = profile_for(extracted.resume)
+    profile = with_context(profile_for(extracted.resume), context, extracted.resume.full_name)
     roles = blind_roles(extracted.resume)
     errors: dict[str, str] = {}
 

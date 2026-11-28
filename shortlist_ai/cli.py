@@ -98,7 +98,9 @@ def cmd_jobs(args, backend, cache):
             jobs[p.stem] = load_job_spec(p) if p.suffix.lower() == ".json" else extract_job(p, backend, cache)
         except Exception as e:
             failed[p.stem] = f"{type(e).__name__}: {e}"
-    matches = match_jobs(args.resume, jobs, backend, cache=cache, workers=args.workers, progress=_progress)
+    context = args.context.read_text(encoding="utf-8") if args.context else None
+    matches = match_jobs(args.resume, jobs, backend, cache=cache, workers=args.workers, progress=_progress,
+                         context=context)
     matches.errors.update(failed)
     if args.format == "json":
         _write(jobs_to_json(matches), args.out)
@@ -237,6 +239,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("resume", type=Path, help="The resume (.pdf/.docx/.txt/.md)")
     p.add_argument("jobs", type=Path, nargs="+",
                    help="Job description files or folders; .json files are reviewed requirements")
+    p.add_argument("--context", type=Path, default=None, metavar="FILE",
+                   help="Facts you confirmed beyond the resume (plain text, one per line), added to the profile the "
+                   "scorer reads; compare scores only with ones made with the same file")
     p.add_argument("--top", type=int, default=3, help="Jobs to show in detail")
     p.add_argument("--workers", type=int, default=4, help="Parallel scoring calls (claude backend)")
     p.add_argument("--format", choices=["md", "json"], default="md")

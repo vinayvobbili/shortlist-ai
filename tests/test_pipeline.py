@@ -7,9 +7,10 @@ import httpx2
 import pytest
 
 from shortlist_ai.backends import ClaudeBackend, Usage
+from shortlist_ai.blind import scrub_context
 from shortlist_ai.cli import main
 from shortlist_ai.extract import Cache
-from shortlist_ai.pipeline import match_jobs, order_stability, rank
+from shortlist_ai.pipeline import CONTEXT_HEADING, match_jobs, order_stability, rank, with_context
 from shortlist_ai.prompts import request_text
 from shortlist_ai.report import stability_to_markdown, to_json, to_markdown
 from shortlist_ai.schema import CandidateAssessment, JobSpec, Requirement, RequirementAssessment, Resume
@@ -247,6 +248,84 @@ def test_order_stability_shows_what_moves(tmp_path):
     assert "**Score: 64–86**" in md
     assert "### `python`" in md and "downgraded: quote not found" in md
     assert "### `spark`" not in md  # not_met in every order
+
+
+class LineBackend(FakeBackend):
+    """Like FakeBackend, but a requirement is met by any profile line that names it, quoted whole: so a fact given
+    as context counts only when the scorer can quote it from the profile it was sent."""
+    def __init__(self):
+        super().__init__()
+        self.requests = []
+
+    def structured(self, system, content, output_type):
+        if output_type is not CandidateAssessment:
+            return super().structured(system, content, output_type)
+        text = request_text(content)
+        self.requests.append(text)
+        profile = text.split("<profile>\n")[1].split("\n</profile>")[0]
+        out = []
+        for req_id, description in re.findall(r"^- id=(\S+) \[\w+\]: (.+)$", text, re.M):
+            line = next((x for x in profile.splitlines() if description.lower() in x.lower()), None)
+            out.append(RequirementAssessment(requirement_id=req_id, verdict="met" if line else "not_met",
+                                             evidence=[line.strip()] if line else [], reasoning="fake"))
+        return CandidateAssessment(assessments=out, summary="fake summary")
+
+
+def test_match_jobs_without_context_sends_the_profile_as_before(tmp_path):
+    write(tmp_path, "alice", "Python")
+    plain, blank = LineBackend(), LineBackend()
+    match_jobs(tmp_path / "alice.txt", {"de": JOB}, plain)
+    match_jobs(tmp_path / "alice.txt", {"de": JOB}, blank, context="  \n")
+    assert plain.requests == blank.requests
+    assert CONTEXT_HEADING not in plain.requests[0]
+
+
+def test_context_facts_are_read_and_quoted_like_the_resume(tmp_path):
+    write(tmp_path, "alice", "Python")
+    backend = LineBackend()
+    context = "- Built BigQuery reports for a warehouse team at Initech"
+    matches = match_jobs(tmp_path / "alice.txt", {"de": JOB}, backend, context=context)
+    result = matches.matches[0].result
+    verdicts = {r.requirement_id: (r.verdict, r.evidence_verified) for r in result.requirements}
+    assert verdicts["python"] == ("met", True) and verdicts["bigquery"] == ("met", True)
+    assert verdicts["spark"][0] == "not_met"
+    # what was sent is exactly with_context's text: a caller can show it before sending
+    assert f"{CONTEXT_HEADING}\n{context}" in backend.requests[0]
+
+
+def test_context_is_cleaned_like_the_profile(tmp_path):
+    write(tmp_path, "alice", "Python")
+    backend = LineBackend()
+    match_jobs(tmp_path / "alice.txt", {"de": JOB}, backend,
+               context="- Alice taught her team BigQuery (alice@example.com)")
+    sent = backend.requests[0]
+    assert "Alice" not in sent and "alice@example.com" not in sent and " her " not in sent
+    assert "- [candidate] taught their team BigQuery ([email])" in sent
+
+
+def test_scrub_context_twice_changes_nothing():
+    once = scrub_context("- Dana Acme led his team, see https://example.com", "Dana Acme")
+    assert once == "- [candidate] [candidate] led their team, see [link]"
+    assert scrub_context(once, "Dana Acme") == once
+    profile = with_context("CANDIDATE PROFILE", once, "Dana Acme")
+    assert profile == f"CANDIDATE PROFILE\n\n{CONTEXT_HEADING}\n{once}"
+    assert with_context("CANDIDATE PROFILE", None) == "CANDIDATE PROFILE"
+
+
+def test_cli_jobs_takes_a_context_file(tmp_path, monkeypatch, capsys):
+    import shortlist_ai.cli as cli
+    write(tmp_path, "alice", "Python")
+    (tmp_path / "facts.txt").write_text("- Ran Spark jobs nightly for a reporting team\n")
+    jobs = tmp_path / "jobs"
+    jobs.mkdir()
+    (jobs / "de.json").write_text(JOB.model_dump_json())
+    backend = LineBackend()
+    monkeypatch.setattr(cli, "get_backend", lambda name, model: backend)
+    main(["jobs", str(tmp_path / "alice.txt"), str(jobs), "--no-cache", "--format", "json",
+          "--context", str(tmp_path / "facts.txt")])
+    out = json.loads(capsys.readouterr().out)
+    assert out["matches"][0]["gaps"] == ["BigQuery"]  # Spark met from the file; BigQuery still missing
+    assert "Ran Spark jobs nightly" in backend.requests[0]
 
 
 def test_stability_cli(tmp_path, monkeypatch, capsys):
