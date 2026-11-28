@@ -10,7 +10,7 @@ Backend Developer, Brightline Logistics, Columbus, OH (Jan 2023 - Present)
 - Designed the REST API used by the carrier mobile app
 - Package services with Docker for the staging and production clusters
 
-Store Manager, HomeGoods Plus, Columbus, OH (Mar 2012 - Oct 2021)
+Store Manager, Hearthside Home Plus, Columbus, OH (Mar 2012 - Oct 2021)
 - Ran a 40-person store with $9M annual sales
 - Hired and trained department leads; cut staff turnover by a third
 
