@@ -1,4 +1,5 @@
 .venv/
+.venv-py*/
 uv.lock
 __pycache__/
 *.egg-info/

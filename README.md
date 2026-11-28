@@ -654,6 +654,19 @@ pytest            # no API key or model needed: tests use a deterministic fake b
 ruff check .      # lint (CI runs both)
 ```
 
+### Contributing / checks
+
+`scripts/check` runs what CI runs (ruff, then pytest) on Python 3.13 in its own environment, then a
+privacy audit of the repository when `PRE_PUSH_AUDIT` is set (otherwise that step is skipped). CI covers
+Python 3.11 and 3.13. Needs [uv](https://docs.astral.sh/uv/). Run `scripts/check --python 3.11` for the
+lower bound. To run it before every push:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Skip it once with `git push --no-verify`.
+
 Project layout: `shortlist_ai/` (`documents` → `extract` → `blind` → `prefilter` → `score` →
 `pipeline` → `report`; plus `fairness`, `evaluate`, `cli`), `tests/`, `eval/`.
 

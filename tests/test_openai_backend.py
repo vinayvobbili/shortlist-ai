@@ -1,6 +1,8 @@
 """The OpenAI-compatible backend is the local backend's client pointed at a hosted API: it sends the bearer key and
 the model, and tells a refused key, a rate limit and a 5xx apart from a job it can't score."""
 
+from datetime import UTC
+
 import pytest
 from test_backends import FULL, POSTING, FakeServer, Out, completion
 
@@ -192,10 +194,10 @@ def test_a_404_is_a_refused_model_and_not_retried(server):
 
 
 def test_retry_after_can_be_an_http_date():
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     from email.utils import format_datetime
 
-    soon = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=30), usegmt=True)
+    soon = format_datetime(datetime.now(UTC) + timedelta(seconds=30), usegmt=True)
     assert 25 < backends._retry_after({"Retry-After": soon}) <= 30
     assert backends._retry_after({"Retry-After": "garbage"}) is None
     assert backends._retry_after({}) is None

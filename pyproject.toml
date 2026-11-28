@@ -9,7 +9,7 @@ description = "Evidence-backed, blind resume shortlisting with LLMs - with the e
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "anthropic>=1.8",
     "pydantic>=2",
@@ -42,7 +42,7 @@ packages = ["shortlist_ai"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "RUF"]
