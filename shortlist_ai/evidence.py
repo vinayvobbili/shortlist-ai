@@ -5,10 +5,13 @@ Used by the scorer (quotes from the whole profile) and by the years check (quote
 
 import re
 
+# Typography a model rewrites as plain ASCII when it quotes: "15×" comes back as "15x", "2–3 days" as "2-3 days".
+_PLAIN = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "×": "x", "–": "-", "—": "-", "−": "-",
+                        " ": " ", " ": " "})
+
 
 def _norm(text: str) -> str:
-    text = text.lower().replace("’", "'").replace("‘", "'")
-    text = text.replace("“", '"').replace("”", '"')
+    text = text.lower().translate(_PLAIN)
     return " ".join(re.sub(r"[^\w%$+#.'/-]+", " ", text).split())
 
 

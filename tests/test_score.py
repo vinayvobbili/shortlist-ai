@@ -26,6 +26,15 @@ def test_quote_matching():
     assert not quote_in_profile("...", PROFILE)
 
 
+def test_quote_matching_ignores_typography():
+    # The resume prints "12×" and "2–3 days"; the model quotes "12x" and "2-3 days".
+    profile = "Cut report builds 12× faster at Initech Labs, from 2–3 days to 4—6 hours"
+    assert quote_in_profile("Cut report builds 12x faster at Initech Labs", profile)
+    assert quote_in_profile("from 2-3 days to 4-6 hours", profile)
+    assert quote_in_profile("Cut report builds 12× faster", "Cut report builds 12x faster")
+    assert not quote_in_profile("Cut report builds 13x faster", profile)
+
+
 def test_rules_say_how_and_and_or_lists_are_met():
     # "reverse engineering and security analysis" got full credit from malware forensics alone.
     assert 'joins items with "and": met needs evidence for each item' in SCORE_SYSTEM
