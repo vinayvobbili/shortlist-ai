@@ -43,6 +43,15 @@ def test_rules_say_how_and_and_or_lists_are_met():
     assert 'joins items with "or": evidence for one item is enough' in SCORE_SYSTEM
 
 
+def test_rules_check_location_and_work_authorization_as_facts_not_skills():
+    # "Based in the United States" came back as a gap for a US resident: the scorer looked for it in the work history.
+    rules = SCORE_SYSTEM.lower()
+    for word in ("location", "work authorization", "based in", "sponsorship"):
+        assert word in rules
+    assert "facts to check" in rules and "not skills" in rules
+    assert "never look for it in the work experience" in rules
+
+
 def test_labeled_list_with_items_left_out():
     # The model often shortens a list line to the items it needs.
     assert quote_in_profile("Skills: Splunk", PROFILE)

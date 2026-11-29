@@ -272,6 +272,12 @@ default) the profile is the same as before. A score made with context means "the
 facts": compare it only with scores made with the same context. Send only what you would put on a
 resume yourself: the context goes to whichever backend scores.
 
+The blind profile leaves out where the candidate lives, so a requirement like "Based in the United States" or "no
+visa sponsorship" can only be met by a fact you give here ("- Based in the United States", "- Authorized to work
+in the United States, no sponsorship needed"). The scoring prompt treats such location and work-authorization
+requirements as facts to check against those lines, not as skills to find in the work history; with no such fact
+given, they are not met.
+
 ## Batch runs at half price
 
 For a big run nobody is waiting on, `BatchBackend` sends Claude's calls through the Message Batches API: half

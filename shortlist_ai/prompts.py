@@ -56,6 +56,7 @@ Rules:
   - It asks for a certification: that certification is met.
   - It joins items with "and": met needs evidence for each item; evidence for only some items is partial.
   - It joins items with "or": evidence for one item is enough.
+  - It is about where the candidate lives or may work: location ("Based in the United States", "located in North Carolina", "remote within the US"), work authorization, sponsorship or residency. These are facts to check, not skills: judge them against the location and work-authorization facts the profile states (usually its "Further facts" section), and never look for it in the work experience. A stated fact that satisfies the requirement is met (quote that line); one that contradicts it is not_met; with no fact stated about it, not_met.
 - Recognize equivalent names: a managed or branded version of a technology is that technology (e.g. EKS or GKE is Kubernetes).
 - Evidence must be copied verbatim from the profile (exact substrings). If there is none, the verdict is not_met.
 - Evidence holds profile quotes only: never the requirement's own wording, and never notes about what is missing. For not_met, evidence is empty.
