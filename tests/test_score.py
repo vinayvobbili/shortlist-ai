@@ -251,3 +251,36 @@ def test_the_job_prompt_asks_for_core_requirements():
 def test_report_marks_core_requirements():
     from shortlist_ai.report import _evidence_table
     assert "`widgets` ★ core" in "\n".join(_evidence_table(widget_result("met")))
+
+
+def test_the_score_prompt_asks_for_a_tier_per_gap():
+    assert "hard:" in SCORE_SYSTEM and "soft:" in SCORE_SYSTEM and "close:" in SCORE_SYSTEM
+    assert "covered_by" in SCORE_SYSTEM and "Never use soft to excuse a missing tool" in SCORE_SYSTEM
+
+
+def test_a_gap_keeps_its_tier_and_what_covers_a_soft_one():
+    result = finalize("c1", "c1.txt", JOB, PROFILE, CandidateAssessment(summary="s", assessments=[
+        RequirementAssessment(requirement_id="python", verdict="met", evidence=["Skills: Python"], reasoning="r",
+                              tier="hard", covered_by="left over"),          # a met requirement is no gap
+        RequirementAssessment(requirement_id="siem", verdict="partial", evidence=["Splunk"], reasoning="r",
+                              tier="soft", covered_by=" four years running a SOC "),
+        RequirementAssessment(requirement_id="soar", verdict="not_met", evidence=[], reasoning="r",
+                              tier="hard", covered_by="not a soft gap")]))
+    got = {r.requirement_id: (r.tier, r.covered_by) for r in result.requirements}
+    assert got == {"python": (None, ""), "siem": ("soft", "four years running a SOC"), "soar": ("hard", "")}
+
+
+def test_an_answer_without_tiers_still_scores_and_has_none():
+    """An older model answer, an edited prompt that never asks for tiers, or a years requirement computed in code."""
+    result = finalize("c1", "c1.txt", JOB, PROFILE, CandidateAssessment(summary="s", assessments=[
+        a("python", "met", ["Skills: Python"]), a("siem", "not_met"), a("soar", "not_met")]))
+    assert [r.tier for r in result.requirements] == [None, None, None]
+    assert result.score == round(100 * 3 / 7, 1)
+    assert RequirementAssessment.model_validate({"requirement_id": "x", "verdict": "partial", "evidence": [],
+                                                 "reasoning": "r"}).tier is None
+
+
+def test_a_downgraded_met_keeps_no_tier_the_model_never_gave():
+    result = finalize("c1", "c1.txt", JOB, PROFILE, CandidateAssessment(summary="s", assessments=[
+        a("python", "met", ["10 years of Python at Initech"]), a("siem", "met", ["Splunk"]), a("soar", "met", [])]))
+    assert result.requirements[0].verdict == "partial" and result.requirements[0].tier is None

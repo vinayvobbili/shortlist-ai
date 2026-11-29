@@ -87,6 +87,17 @@ class RequirementAssessment(BaseModel):
         description="Verbatim quotes copied exactly from the candidate profile that support the "
                     "verdict. Empty if not_met. Never paraphrase.")
     reasoning: str = Field(description="One sentence explaining the verdict")
+    tier: Literal["hard", "soft", "close"] | None = Field(default=None, description=(
+        "For a partial or not_met requirement: how honestly the candidate could answer for it. "
+        "hard: a specific hands-on tool, skill or credential the profile lacks, which years of experience "
+        "cannot stand in for. "
+        "soft: not stated outright, but the profile's years of experience, seniority, scale or adjacent work "
+        "would cover it. "
+        "close: nearly met; the profile shows it but not in the requirement's words or with strong enough evidence. "
+        "Null for met"))
+    covered_by: str = Field(default="", description=(
+        "For soft: in a few words, what in the profile covers it (e.g. 'ten years running production platforms'). "
+        "Empty for the other tiers"))
 
 
 class CandidateAssessment(BaseModel):

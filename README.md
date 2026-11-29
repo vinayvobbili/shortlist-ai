@@ -62,6 +62,11 @@ Resumes ──► extraction (PDF/DOCX/TXT) ──► blind profile ──► ke
   met = 1, partial = 0.5, not met = 0. The extractor marks 1–3 core requirements (the job's central
   skill); a core one not met caps the score at 40, and a core one partly met caps it softly at 65
   (65 plus a quarter of the rest), so a candidate can't miss the job's point and still score well.
+- **Gaps come in tiers.** A requirement judged partial or not met also gets a `tier` (it never changes the
+  score): `hard` (a specific hands-on tool, skill or credential the profile lacks), `soft` (not stated, but
+  years, seniority or adjacent work would honestly cover it, with `covered_by` saying what) or `close`
+  (nearly met, a wording or evidence gap). A met requirement has none, and neither has an answer from a
+  prompt that doesn't ask (an edited `score_system`, a years requirement computed in code).
 - **Years of experience are added up in code.** For a requirement that states a year count
   ("3+ years of data engineering"), a separate call shows the model each role's title and work,
   without durations, and asks whether the role's main work is in that field. Code adds up the

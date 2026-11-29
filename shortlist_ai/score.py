@@ -103,7 +103,9 @@ def finalize(candidate_id: str, source_file: str, job: JobSpec, profile: str,
             missing = "no quote given" if not unverified else "; ".join(
                 f"“{q[:80]}{'…' if len(q) > 80 else ''}”" for q in unverified)
             flags.append(f"'{req.id}': evidence not found in profile ({missing}); downgraded {a.verdict} -> {verdict}")
-        scored.append(ScoredRequirement(**{**a.model_dump(), "verdict": verdict},
+        tier = a.tier if verdict != "met" else None  # a met requirement is no gap; only a soft one says what covers it
+        scored.append(ScoredRequirement(**{**a.model_dump(), "verdict": verdict, "tier": tier,
+                                           "covered_by": a.covered_by.strip() if tier == "soft" else ""},
                                         kind=req.kind, core=req.core, evidence_verified=verified,
                                         unverified_quotes=unverified, ignored_evidence=ignored))
 
