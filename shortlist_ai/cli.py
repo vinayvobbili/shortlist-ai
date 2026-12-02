@@ -7,6 +7,8 @@ from pathlib import Path
 from .backends import BackendError, get_backend
 from .documents import SUPPORTED
 from .extract import DEFAULT_CACHE_DIR, Cache, extract_job, extract_resume, load_job_spec
+from .vercel_eval import DEFAULT_MODELS, MAX_REQUESTS
+from .vercel_eval import run as run_vercel_eval
 
 
 def _progress(msg: str):
@@ -213,8 +215,9 @@ def cmd_eval(args, backend, cache):
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="shortlist", description="Evidence-backed, blind resume shortlisting.")
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--backend", choices=["claude", "local", "agy"], default="claude")
-    common.add_argument("--model", help="Override the backend's default model")
+    common.add_argument("--backend", choices=["claude", "local", "agy", "vercel"], default="claude")
+    common.add_argument("--model", help="Override the backend's default model (the vercel backend needs one: a "
+                        "gateway id like amazon/ergo-1.0; its key is read from the Keychain item vercel-ai-gateway)")
     common.add_argument("--out", type=Path, help="Write output to a file instead of stdout")
     common.add_argument("--no-cache", action="store_true", help=f"Don't read/write {DEFAULT_CACHE_DIR}/")
     sub = ap.add_subparsers(dest="command", required=True)
@@ -271,15 +274,51 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--allow-failures", action="store_true",
                    help="Exit 0 even if some scorings failed (the report is still marked INVALID)")
     p.set_defaults(func=cmd_eval)
+
+    p = sub.add_parser(
+        "vercel-eval", help="Compare Vercel AI Gateway models with the scorer you use now, on the same pairs",
+        description="Scores each resume against each posting on every --models gateway model and on --against, and "
+        "writes a report: agreement with --against (Spearman, mean difference, share within 5 points), the share of "
+        "valid structured outputs, median latency, tokens and cost per 1,000 scores. Read-only; the key is read from "
+        "the macOS Keychain item vercel-ai-gateway. The report holds real scores: --out must not be in a git repo "
+        "with a remote.")
+    p.add_argument("--resume", type=Path, nargs="+", required=True, metavar="FILE", help="The resume(s)")
+    p.add_argument("--jobs", type=Path, nargs="+", required=True, metavar="PATH",
+                   help="Posting files or folders (.md/.txt/.pdf/.docx, or reviewed requirements .json)")
+    p.add_argument("--against", required=True, metavar="BACKEND[:MODEL]",
+                   help="The scorer you use now, as the reference: claude, local, agy[:model] or vercel:<id>")
+    p.add_argument("--out", type=Path, required=True, metavar="DIR", help="Folder for the report (.md and .json)")
+    p.add_argument("--models", default=",".join(DEFAULT_MODELS),
+                   help="Comma-separated gateway model ids (default: %(default)s)")
+    p.add_argument("--sample", type=int, default=0, metavar="N", help="Score only N postings, picked at random")
+    p.add_argument("--seed", type=int, default=0, help="With --sample, the seed, so a rerun picks the same ones")
+    p.add_argument("--max-requests", type=int, default=MAX_REQUESTS, metavar="N",
+                   help="Stop after N gateway requests in all, retries counted (default %(default)s); the free "
+                   "tier is small")
+    p.add_argument("--against-workers", type=int, default=3, metavar="N",
+                   help="Calls at once on the reference (agy takes a few); the gateway models go one at a time")
+    p.add_argument("--prices", type=Path, metavar="FILE",
+                   help="A saved copy of the gateway's model list (default: fetch the public list)")
+    p.add_argument("--response-format", choices=["json_schema", "json_object", "none"], default="json_schema",
+                   help="How the gateway models are asked for structured output")
+    p.add_argument("--context", type=Path, metavar="FILE", help="Facts beyond the resume, as in `shortlist jobs`")
+    p.set_defaults(func=None)
     return ap
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    if args.command == "vercel-eval":
+        try:
+            raise SystemExit(run_vercel_eval(args))
+        except BackendError as e:
+            raise SystemExit(f"Error: {e}") from None
     if args.command in ("rank", "jobs") and args.backend == "local":
         args.workers = 1  # one model in memory; parallel calls don't help
     elif args.command in ("rank", "jobs") and args.backend == "agy":
         args.workers = min(args.workers, 3)  # each call starts a CLI process on your subscription's quota
+    elif args.command in ("rank", "jobs") and args.backend == "vercel":
+        args.workers = min(args.workers, 2)  # the gateway's free tier rate-limits hard
     try:
         backend = get_backend(args.backend, args.model)
         cache = Cache(None if args.no_cache else DEFAULT_CACHE_DIR)

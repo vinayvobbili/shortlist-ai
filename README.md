@@ -55,7 +55,8 @@ Resumes ──► extraction (PDF/DOCX/TXT) ──► blind profile ──► ke
   From Python there is also `OpenAIBackend(model, url, api_key)`: any hosted OpenAI-compatible API
   (a free tier on OpenRouter, Gemini's OpenAI endpoint, Groq), the local backend's client with a bearer key. It
   reads a reasoning model's answer from its thinking when `content` is empty, waits out a 429's Retry-After (a few
-  tries), and names a 404 as a refused model.
+  tries), and names a 404 as a refused model. `--backend vercel --model <id>` is that backend pointed at
+  [Vercel's AI Gateway](#trying-vercels-ai-gateway), with its key read from the macOS Keychain.
 - **Structured outputs everywhere.** Every model call returns a schema-validated object
   (API structured outputs, or a JSON-schema `response_format` that the local server enforces while decoding).
 - **Scoring:** `score = 100 × Σ(weight × credit) / Σ(weight)`, with must-have = 3, nice-to-have = 1,
@@ -297,6 +298,49 @@ matches = backend.run(lambda: match_jobs(resume, jobs, backend, cache=cache))
 
 Its name is `claude`, so it shares the extraction cache with `ClaudeBackend`: the same request means the same
 answer either way.
+
+## Trying Vercel's AI Gateway
+
+[Vercel's AI Gateway](https://vercel.com/docs/ai-gateway) is one OpenAI-compatible endpoint
+(`https://ai-gateway.vercel.sh/v1`) for many providers' models, named by id (`amazon/ergo-1.0`,
+`alibaba/qwen3.7-flash`, `anthropic/claude-haiku-5.5`), with one bearer key. `VercelBackend(model)` is the
+`OpenAIBackend` with that url and the key read from the macOS Keychain item `vercel-ai-gateway`; it is also
+`--backend vercel --model <id>` on the command line. The key is read only to send it as `Authorization: Bearer`:
+it is never printed, logged or kept in a file. Text only, like the other hosted backends; a 429 waits out its
+Retry-After, and a refused key, a 429 or a 5xx comes back as a `BackendError` with its `status`.
+
+Store the key yourself (the command asks you to type it, and shows nothing):
+
+```bash
+security add-generic-password -s vercel-ai-gateway -a "$USER" -w
+```
+
+**Which models are worth scoring with?** `shortlist vercel-eval` runs the same resume and posting pairs on several
+gateway models and on the scorer you use today (`--against`), and writes a report with, for each model, how close
+it comes to that scorer (Spearman rank correlation, mean absolute difference in points, the share within 5
+points), the share of answers that were valid structured output, the median latency per call, tokens, and the cost
+per 1,000 scores at the gateway's public per-token prices.
+
+```bash
+shortlist vercel-eval --resume resume.pdf --jobs postings/ --sample 20 \
+  --against agy:claude-sonnet-5-5-high --out ~/private/vercel-eval
+```
+
+- It only reads the resume and posting files you name and writes the report (a `.md` and a `.json`) to `--out`.
+  It refuses an `--out` inside a git repo that has a remote: the report holds scores of real postings.
+- `--models` takes comma-separated gateway ids. The default list is six language models with structured output from
+  the gateway's public model list: `amazon/ergo-1.0`, `alibaba/qwen3.7-flash`, `mistral/mistral-nemo` and
+  `openai/gpt-oss-20b` (cheap, and with a context window big enough for a long posting), `anthropic/claude-haiku-5.5`
+  (cheap, and the same family as the Claude backend) and `anthropic/claude-sonnet-5.5`, the strong model as a
+  ceiling. The ids come from `https://ai-gateway.vercel.sh/v1/models`, which needs no key.
+- The whole pipeline runs on each model (resume and posting extraction, then the score), so the cost per 1,000
+  scores includes the extraction calls. Caching and batch discounts aren't applied, so it is an upper bound.
+- The free tier covers only some models and rate-limits harder: `--max-requests N` (default 400, retries
+  counted) stops the run before it spends more than that, and a 429 is waited out (Retry-After, else 2, 4, 8 and 16
+  seconds) before the model is given up on. A refused key, a used-up limit, or a model the plan doesn't cover
+  marks the report INCOMPLETE and exits 2.
+- `--against` is `claude`, `local`, `agy[:model]` or `vercel:<id>`. The reference's own cost shows only when it
+  has a per-token price (a subscription or a local model reads n/a).
 
 ## Evaluation
 

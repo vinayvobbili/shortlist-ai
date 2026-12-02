@@ -9,6 +9,8 @@ instance of a Pydantic model.
   requests from every program, so this backend loads nothing itself.
 - OpenAIBackend: a hosted OpenAI-compatible API (OpenRouter, Gemini's OpenAI endpoint, Groq, ...) with a
   bearer key you pass in; built by the caller (it needs a url and key), not by get_backend. Text only.
+- VercelBackend: Vercel's AI Gateway (one OpenAI-compatible endpoint for many providers' models, named by id,
+  like "amazon/ergo-1.0"): an OpenAIBackend with the gateway's url and a key read from the macOS Keychain.
 - AgyBackend: Google's Antigravity CLI (`agy`) on your own subscription login, no API key. Text only.
   Each call starts the CLI in an empty temporary directory, sandboxed, so its tools find nothing.
 """
@@ -39,6 +41,8 @@ CLAUDE_MODEL = "claude-opus-5"
 LOCAL_MODEL = "local-server"  # a label only: the server decides which model answers
 LOCAL_URL = "http://127.0.0.1:8010/v1"
 AGY_MODEL = "claude-sonnet-5-5-medium"  # `agy models` lists the ids
+VERCEL_URL = "https://ai-gateway.vercel.sh/v1"
+VERCEL_KEYCHAIN = "vercel-ai-gateway"  # the macOS Keychain item (service name) that holds the gateway's API key
 
 # USD per million tokens (input, output), for cost reporting.
 PRICES = {CLAUDE_MODEL: (5.00, 25.00)}
@@ -61,6 +65,11 @@ class BackendError(RuntimeError):
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
+
+
+class RequestLimit(BackendError):
+    """The backend's max_requests is used up. It sent nothing, so a caller that set the limit stops here instead of
+    counting one more failed job."""
 
 
 class Deferred(Exception):
@@ -382,6 +391,8 @@ class OpenAIBackend(LocalBackend):
         self.response_format = response_format
         self.reasoning_effort = reasoning_effort
         self.sleep = time.sleep
+        self.requests = 0  # HTTP requests sent, every retry included
+        self.max_requests: int | None = None  # a guard for a metered run: no request past this many
 
     @property
     def url(self) -> str:
@@ -415,6 +426,9 @@ class OpenAIBackend(LocalBackend):
 
     def _post(self, body: dict) -> dict:
         for attempt in range(self.RETRIES + 1):
+            if self.max_requests is not None and self.requests >= self.max_requests:
+                raise RequestLimit(f"stopped after {self.requests} requests (the limit set for this run)")
+            self.requests += 1
             try:
                 return super()._post(body)
             except BackendError as e:
@@ -458,6 +472,36 @@ class OpenAIBackend(LocalBackend):
 
 
 AFFORD = re.compile(r"can only afford (\d+)", re.IGNORECASE)
+
+
+def keychain_key(service: str, what: str) -> str:
+    """The API key in the macOS Keychain item `service` (`security find-generic-password -s SERVICE -w`), or a
+    BackendError that says in plain words how to store one. `what` names the key in that message. The key goes to
+    the caller only: it is never printed, logged or put in an error."""
+    add = f'security add-generic-password -s {service} -a "$USER" -w'
+    if sys.platform != "darwin":
+        raise BackendError(f"no {what} key: the macOS Keychain is where this reads it, and this isn't a Mac")
+    try:
+        found = subprocess.run(["security", "find-generic-password", "-s", service, "-w"],
+                               capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise BackendError(f"couldn't read the Keychain item {service!r} ({type(e).__name__})") from None
+    if found.returncode or not found.stdout.strip():
+        raise BackendError(f"no {what} key in the macOS Keychain item {service!r}: store it yourself with "
+                           f"`{add}` (it asks you to type the key; nothing is shown)")
+    return found.stdout.strip()
+
+
+class VercelBackend(OpenAIBackend):
+    """Vercel's AI Gateway: one OpenAI-compatible endpoint (VERCEL_URL) for many providers' models, each named by
+    its gateway id ("amazon/ergo-1.0", "alibaba/qwen3.7-flash"). The OpenAIBackend's client, retries and error
+    wording with the gateway's url; the key is read from the macOS Keychain item VERCEL_KEYCHAIN unless a caller
+    passes `api_key`. Text only. Its name is "vercel", so its cached answers are kept apart from other backends'."""
+    name = "vercel"
+
+    def __init__(self, model: str, api_key: str | None = None, url: str = VERCEL_URL, **kw):
+        super().__init__(model, url, api_key or keychain_key(VERCEL_KEYCHAIN, "Vercel AI Gateway"),
+                         provider="vercel", **kw)
 
 QUOTA_WORDS =re.compile(r"quota|rate.?limit|usage limit|limit (reached|exceeded)|exhausted|too many requests|\b429\b",
                          re.IGNORECASE)
@@ -560,4 +604,8 @@ def get_backend(name: str, model: str | None = None) -> Backend:
         return LocalBackend(model or LOCAL_MODEL)
     if name == "agy":
         return AgyBackend(model or AGY_MODEL)
+    if name == "vercel":
+        if not model:
+            raise ValueError("the vercel backend needs a model id from the gateway (--model amazon/ergo-1.0)")
+        return VercelBackend(model)
     raise ValueError(f"Unknown backend: {name}")
