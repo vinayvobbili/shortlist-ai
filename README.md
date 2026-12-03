@@ -63,6 +63,9 @@ Resumes ──► extraction (PDF/DOCX/TXT) ──► blind profile ──► ke
   met = 1, partial = 0.5, not met = 0. The extractor marks 1–3 core requirements (the job's central
   skill); a core one not met caps the score at 40, and a core one partly met caps it softly at 65
   (65 plus a quarter of the rest), so a candidate can't miss the job's point and still score well.
+  The core must-haves cap; a posting that lists every real requirement as preferred has none, and then
+  its core nice-to-haves cap. `score_of` recomputes a stored result's score from its verdicts, with no
+  model call, after a change to this math.
 - **Gaps come in tiers.** A requirement judged partial or not met also gets a `tier` (it never changes the
   score): `hard` (a specific hands-on tool, skill or credential the profile lacks), `soft` (not stated, but
   years, seniority or adjacent work would honestly cover it, with `covered_by` saying what) or `close`

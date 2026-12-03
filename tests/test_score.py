@@ -1,5 +1,5 @@
 from shortlist_ai.schema import CandidateAssessment, JobSpec, Requirement, RequirementAssessment
-from shortlist_ai.score import SCORE_SYSTEM, finalize, quote_in_profile
+from shortlist_ai.score import SCORE_SYSTEM, finalize, quote_in_profile, score_of
 
 PROFILE = """CANDIDATE PROFILE
 - Senior Security Engineer at Northwind Health (4 yrs, current role)
@@ -243,6 +243,52 @@ def test_a_score_already_under_the_cap_is_left_alone():
         a("widgets", "not_met"), a("a", "not_met"), a("b", "met", ["Skills: Python"])]))
     assert result.score == round(100 / 3, 1)
     assert not any("capped" in f for f in result.flags)
+
+
+PREFERRED_JOB = JobSpec(title="Globex Widget Manager", requirements=[
+    Requirement(id="widgets", description="Widget kernel development", kind="nice_to_have", core=True),
+    Requirement(id="python", description="Python scripting", kind="nice_to_have"),
+    Requirement(id="degree", description="Bachelor's degree", kind="must_have"),
+])
+
+
+def test_a_core_nice_to_have_caps_when_no_must_have_is_core():
+    """A posting that lists every real requirement as preferred: its central skill is a core nice-to-have,
+    and missing it caps the score like a core must-have would."""
+    result = widget_result("not_met", PREFERRED_JOB)
+    assert result.score == 40.0  # uncapped: 100 * 4 / 5 = 80
+    assert "core requirement 'widgets' not met: score capped at 40 (was 80.0)" in result.flags
+
+
+def test_a_core_nice_to_have_beside_a_core_must_have_does_not_cap():
+    """The posting named the central skill it requires: an extra core mark on a preferred line doesn't cap."""
+    job = JobSpec(title="Initech Widget Role", requirements=[
+        *WIDGET_JOB.requirements, Requirement(id="gadgets", description="Gadget tuning", kind="nice_to_have",
+                                              core=True)])
+    result = finalize("c1", "c1.txt", job, WIDGET_PROFILE, CandidateAssessment(summary="s", assessments=[
+        a("widgets", "met", ["Skills: Widget kernels"]), a("python", "met", ["Skills: Python"]),
+        a("degree", "met", ["B.S. Computer Science"]), a("gadgets", "not_met")]))
+    assert result.score == 90.0  # 100 * 9 / 10, uncapped
+    assert not any("capped" in f for f in result.flags)
+
+
+def test_score_of_recomputes_a_result_from_its_verdicts():
+    """A stored result's score comes back from its verdicts alone, caps and all, with no model call."""
+    for verdict in ("met", "partial", "not_met"):
+        for job in (WIDGET_JOB, PREFERRED_JOB):
+            result = widget_result(verdict, job)
+            score, flags = score_of(result.requirements)
+            assert score == result.score
+            assert flags == [f for f in result.flags if "capped" in f]
+
+
+def test_score_of_caps_by_the_models_own_verdict():
+    """A met core skill whose quote was off is stored partial; with the model's verdict given, no cap."""
+    result = finalize("c1", "c1.txt", WIDGET_JOB, WIDGET_PROFILE, CandidateAssessment(summary="s", assessments=[
+        a("widgets", "met", ["Skills: Widget kernel development"]), a("python", "met", ["Skills: Python"]),
+        a("degree", "met", ["B.S. Computer Science"])]))
+    assert score_of(result.requirements, {"widgets": "met"}) == (result.score, [])
+    assert score_of(result.requirements)[0] < result.score  # without it, the stored partial caps
 
 
 def test_a_job_spec_saved_without_core_still_loads():

@@ -7,13 +7,18 @@ here, deterministically, so scores are auditable and weights are adjustable:
   score = 100 * sum(weight * credit) / sum(weight)
   weight: must_have 3, nice_to_have 1      credit: met 1, partial 0.5, not_met 0
 
-A core must-have (the role's central skill, marked by the extractor) caps the score when it isn't
+A core requirement (the role's central skill, marked by the extractor) caps the score when it isn't
 met, because the weights alone let a candidate miss the job's whole point and still score well:
 
   core not_met: score at most 40      core partial: 65, plus a quarter of what it scored above 65
 
 The partial cap is soft so that capped jobs keep their order instead of all tying at 65; a job with a
 core partial still can't pass 73.75. The cap is recorded in the result's flags.
+
+The core must-haves cap. A posting that lists every real requirement as preferred ("What you bring")
+has only generic must-haves (a degree, years), and its central skill is a core nice-to-have: then the
+core nice-to-haves cap, so missing that skill still costs what it should. Beside a core must-have, a core
+nice-to-have doesn't cap: the posting said which central skill it requires (see cappers).
 
 Evidence that can't be found in the profile is treated as hallucinated: the
 verdict is downgraded one level and the candidate is flagged for review, with the
@@ -40,7 +45,7 @@ from .years import assess_years, min_years
 
 WEIGHTS = {"must_have": 3.0, "nice_to_have": 1.0}
 CREDIT = {"met": 1.0, "partial": 0.5, "not_met": 0.0}
-CORE_CAP = {"not_met": 40.0, "partial": 65.0}  # where a core must-have with this verdict caps the score
+CORE_CAP = {"not_met": 40.0, "partial": 65.0}  # where a core requirement with this verdict caps the score
 ABOVE_CAP = {"not_met": 0.0, "partial": 0.25}  # the share of the score above the cap that's kept
 DOWNGRADE = {"met": "partial", "partial": "not_met", "not_met": "not_met"}
 
@@ -71,6 +76,35 @@ def build_prompt(job: JobSpec, profile: str, prompts: Mapping[str, str] | None =
     reqs = "\n".join(f"- id={r.id} [{r.kind}]: {r.description}" for r in job.requirements)
     return request_blocks(resolve(prompts)["score_request"], "profile", title=job.title, requirements=reqs,
                           profile=profile)
+
+
+def cappers(requirements: list[ScoredRequirement]) -> list[ScoredRequirement]:
+    """The requirements whose verdict can cap the score: the core must-haves, or with none the core
+    nice-to-haves (see the module docstring)."""
+    core = [r for r in requirements if r.core]
+    return [r for r in core if r.kind == "must_have"] or core
+
+
+def score_of(requirements: list[ScoredRequirement], judged: Mapping[str, str] | None = None
+             ) -> tuple[float, list[str]]:
+    """The score of judged requirements, and a flag per core cap applied: the weighted share of credit, then
+    the caps. Each requirement's verdict is the one after the quote check; `judged` holds the model's own
+    verdict by requirement id for the caps (an id it lacks uses the requirement's verdict). Also how a stored
+    result's score is recomputed from its verdicts, with no model call, after a change to this math."""
+    judged = judged or {}
+    total = sum(WEIGHTS[r.kind] for r in requirements)
+    earned = sum(WEIGHTS[r.kind] * CREDIT[r.verdict] for r in requirements)
+    score = round(100 * earned / total, 1) if total else 0.0
+    flags = []
+    for r in cappers(requirements):
+        verdict = judged.get(r.requirement_id, r.verdict)
+        cap = CORE_CAP.get(verdict)
+        if cap is not None and score > cap:
+            capped = round(cap + (score - cap) * ABOVE_CAP[verdict], 1)
+            flags.append(f"core requirement '{r.requirement_id}' {verdict.replace('_', ' ')}: "
+                         f"score capped at {capped:g} (was {score})")
+            score = capped
+    return score, flags
 
 
 def finalize(candidate_id: str, source_file: str, job: JobSpec, profile: str,
@@ -109,21 +143,12 @@ def finalize(candidate_id: str, source_file: str, job: JobSpec, profile: str,
                                         kind=req.kind, core=req.core, evidence_verified=verified,
                                         unverified_quotes=unverified, ignored_evidence=ignored))
 
-    total = sum(WEIGHTS[r.kind] for r in scored)
-    earned = sum(WEIGHTS[r.kind] * CREDIT[r.verdict] for r in scored)
     musts = [r for r in scored if r.kind == "must_have"]
     unmet = [r.requirement_id for r in musts if r.verdict == "not_met"]
     if unmet:
         flags.append(f"missing must-have: {', '.join(unmet)}")
-    score = round(100 * earned / total, 1) if total else 0.0
-    for r in musts:
-        verdict = judged[r.requirement_id]
-        cap = CORE_CAP.get(verdict) if r.core else None
-        if cap is not None and score > cap:
-            capped = round(cap + (score - cap) * ABOVE_CAP[verdict], 1)
-            flags.append(f"core requirement '{r.requirement_id}' {verdict.replace('_', ' ')}: "
-                         f"score capped at {capped:g} (was {score})")
-            score = capped
+    score, capped = score_of(scored, judged)
+    flags += capped
     return CandidateResult(
         candidate_id=candidate_id,
         source_file=source_file,
