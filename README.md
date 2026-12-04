@@ -350,6 +350,9 @@ shortlist vercel-eval --resume resume.pdf --jobs postings/ --sample 20 \
   as output). Without it each model uses its own default, which can cost several times more.
 - The report is saved after the reference and after each model, so a run that is stopped or killed keeps what it
   finished; each call prints a progress line.
+- `--reference-from earlier.json` reuses an earlier report's reference scores (same `--against`, postings that it
+  scored), so adding a model later doesn't pay for the reference again.
+- The JSON schema is sent in the strict form OpenAI's models require (every property required, no others).
 - Every gateway request asks for providers that don't train on prompts
   ([disallow prompt training](https://vercel.com/docs/ai-gateway/security-and-compliance/disallow-prompt-training),
   free on every tier), and the report lists each model's providers with the gateway's training and retention flags.

@@ -203,7 +203,7 @@ class Meter:
             raise
         except BackendError as e:
             self._failed(e, time.monotonic() - start)
-            self._progress("failed", time.monotonic() - start)
+            self._progress(f"failed ({_brief(e)[:200]})", time.monotonic() - start)
             raise
         with self._lock:
             self.valid += 1
@@ -403,7 +403,8 @@ def render(data: dict, incomplete: list[str]) -> str:
     for name, s in models.items():
         block(name, s)
     for name in data["not_run"]:
-        out += [f"## {name}", "", "- Not run: the run stopped first.", ""]
+        why = "Not run yet." if "still running" in incomplete else "Not run: the run stopped first."
+        out += [f"## {name}", "", f"- {why}", ""]
     out += ["## Every pair", "", "Scores out of 100, the reference first; a dash means it failed.", ""]
     for pair in sorted(ref["scores"], key=lambda p: -ref["scores"][p]):
         cells = [f"reference {ref['scores'][pair]:.0f}"] + [
@@ -432,6 +433,25 @@ def reference_backend(spec: str, anthropic_keychain: str | None = None):
         return ClaudeBackend(model or CLAUDE_MODEL,
                              client=anthropic.Anthropic(api_key=keychain_key(anthropic_keychain, "Anthropic API")))
     return get_backend(name, model or None)
+
+
+def saved_reference(report: Path, against: str, resumes: list[Path], jobs: list[Path]) -> dict:
+    """The reference block of an earlier report (its .json), cut to this run's pairs, so they aren't paid for twice.
+    Refused unless it is the same --against scorer and it scored every pair; its tokens and cost stay as that run's."""
+    try:
+        saved = json.loads(Path(report).expanduser().read_text(encoding="utf-8"))["reference"]
+        backend, scores = saved["backend"], saved["scores"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise SystemExit(f"Error: --reference-from {report} isn't a vercel-eval .json report "
+                         f"({type(e).__name__})") from None
+    if backend.partition(" ")[0] != against and not (":" not in against and backend.startswith(f"{against}:")):
+        raise SystemExit(f"Error: --reference-from was scored by {backend}, not --against {against}")
+    wanted = [_pair(r, j.stem) for r in resumes for j in jobs]
+    if missing := [p for p in wanted if p not in scores]:
+        raise SystemExit(f"Error: --reference-from has no score for {len(missing)} pair(s), such as {missing[0]}")
+    return {**saved, "backend": f"{backend.partition(' ')[0]} (scores reused from {Path(report).name})",
+            "scores": {p: scores[p] for p in wanted}, "pairs_attempted": len(wanted), "pairs_scored": len(wanted),
+            "errors_by_pair": {}, "halted": None}
 
 
 def run(args, make_model=None, make_reference=None, providers_of=None) -> int:
@@ -468,6 +488,7 @@ def run(args, make_model=None, make_reference=None, providers_of=None) -> int:
     max_usd = args.against_max_usd
     if max_usd is not None and args.against.partition(":")[2] not in PRICES:
         raise SystemExit(f"Error: --against-max-usd needs a reference model with a price here ({', '.join(PRICES)})")
+    reused = saved_reference(args.reference_from, args.against, resumes, jobs) if args.reference_from else None
 
     make_model = make_model or vercel_maker(args.reasoning_effort)  # a missing Keychain key stops here, unspent
     make_reference = make_reference or (lambda spec: reference_backend(spec, args.anthropic_keychain))
@@ -491,16 +512,20 @@ def run(args, make_model=None, make_reference=None, providers_of=None) -> int:
             part.write_text(text, encoding="utf-8")
             part.replace(stem.with_suffix(suffix))
 
-    say(f"reference {args.against}: {pairs} pairs")
-    reference = measure("reference", make_reference(args.against), resumes, jobs, context, prices, gateway=False,
-                        workers=args.against_workers, max_usd=max_usd)
-    ref_summary = reference.summary(None, pairs)
+    if reused:
+        say(f"reference {args.against}: {pairs} pairs reused from {args.reference_from}")
+        ref_summary = reused
+    else:
+        say(f"reference {args.against}: {pairs} pairs")
+        ref_summary = measure("reference", make_reference(args.against), resumes, jobs, context, prices,
+                              gateway=False, workers=args.against_workers, max_usd=max_usd).summary(None, pairs)
+    reference = ref_summary["scores"]
     save(["still running"])
     say(f"saved {stem.with_suffix('.md')}")
 
-    if reference.meter.halted:
-        incomplete.append(f"the reference stopped: {reference.meter.halted}")
-    if not reference.scores:  # nothing to compare with: don't send the resume to any model
+    if ref_summary["halted"]:
+        incomplete.append(f"the reference stopped: {ref_summary['halted']}")
+    if not reference:  # nothing to compare with: don't send the resume to any model
         incomplete.append("the reference scored no pair")
         stopped = True
     for model in models:
@@ -512,7 +537,7 @@ def run(args, make_model=None, make_reference=None, providers_of=None) -> int:
             backend.max_requests = max(args.max_requests - used, 0)
         run_ = measure(model, backend, resumes, jobs, context, prices)
         used += run_.requests
-        summaries[model] = {**run_.summary(reference.scores, pairs), "providers": providers_of(model)}
+        summaries[model] = {**run_.summary(reference, pairs), "providers": providers_of(model)}
         if run_.meter.halted:
             incomplete.append(f"{model} stopped: {run_.meter.halted}")
         elif not run_.scores:

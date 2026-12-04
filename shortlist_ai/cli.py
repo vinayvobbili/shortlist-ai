@@ -306,6 +306,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="A saved copy of the gateway's model list (default: fetch the public list)")
     p.add_argument("--response-format", choices=["json_schema", "json_object", "none"], default="json_schema",
                    help="How the gateway models are asked for structured output")
+    p.add_argument("--reference-from", type=Path, metavar="REPORT.json",
+                   help="Take the reference scores from an earlier report of the same --against and postings, "
+                   "instead of scoring them again")
     p.add_argument("--reasoning-effort", choices=["none", "minimal", "low", "medium", "high"],
                    help="How long the gateway models may think (default: not sent; each model's own default)")
     p.add_argument("--context", type=Path, metavar="FILE", help="Facts beyond the resume, as in `shortlist jobs`")

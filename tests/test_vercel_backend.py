@@ -68,6 +68,23 @@ def test_structured_output_reads_fenced_json_and_the_schema_goes_in_the_prompt(s
     assert '"items"' in server.requests[0][1]["messages"][0]["content"]
 
 
+def test_the_schema_is_sent_as_openais_strict_mode_wants_it(server):
+    make(server).structured("sys", POSTING, Out)
+    schema = server.requests[0][1]["response_format"]["json_schema"]["schema"]
+    assert schema["additionalProperties"] is False and schema["required"] == list(schema["properties"])
+
+
+def test_a_strict_schema_closes_nested_objects_and_keeps_field_names_that_look_like_keywords():
+    given = {"type": "object", "properties": {"default": {"type": "string", "default": "x"},
+                                             "rows": {"type": "array", "items": {"$ref": "#/$defs/Row"}}},
+             "$defs": {"Row": {"type": "object", "properties": {"n": {"type": "integer"}}}}}
+    strict = backends.strict_schema(given)
+    assert strict["required"] == ["default", "rows"]
+    assert strict["properties"]["default"] == {"type": "string"}
+    assert strict["$defs"]["Row"]["required"] == ["n"] and strict["$defs"]["Row"]["additionalProperties"] is False
+    assert "required" not in given  # the original is left alone
+
+
 def test_a_response_format_can_be_loosened(server):
     make(server, response_format="json_object").structured("sys", POSTING, Out)
     assert server.requests[0][1]["response_format"] == {"type": "json_object"}

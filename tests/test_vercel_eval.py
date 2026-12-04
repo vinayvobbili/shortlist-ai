@@ -332,6 +332,41 @@ def test_each_call_prints_a_progress_line(inputs, capsys):
     assert "acme/strict: call 7 ok in" in capsys.readouterr().err
 
 
+def test_a_failed_call_prints_why(inputs, capsys):
+    go(inputs, models="acme/limited")
+    assert "acme/limited: call 1 failed (BackendError: The vercel API at https://x answered 429" in (
+        capsys.readouterr().err)
+
+
+def test_an_earlier_reports_reference_is_reused_without_scoring_it_again(inputs):
+    go(inputs)
+    (earlier,) = (inputs / "out").glob("*.json")
+    saved = earlier.rename(inputs / "earlier.json")
+    for old in (inputs / "out").iterdir():
+        old.unlink()
+
+    def never(spec):
+        raise AssertionError("the reference was scored again")
+
+    args = parse(inputs, "--reference-from", str(saved), "--sample", "2", models="acme/lenient")
+    assert vercel_eval.run(args, make_model=make_model, make_reference=never) == 0
+    data = json.loads(next((inputs / "out").glob("*.json")).read_text())
+    assert len(data["reference"]["scores"]) == 2 and data["models"]["acme/lenient"]["agreement"]["n"] == 2
+    assert "scores reused from earlier.json" in data["reference"]["backend"]
+
+
+def test_a_saved_reference_must_be_the_same_scorer_and_cover_every_pair(inputs):
+    go(inputs, "--sample", "2")
+    (saved,) = (inputs / "out").glob("*.json")
+    with pytest.raises(SystemExit, match="no score for 1 pair"):
+        vercel_eval.run(parse(inputs, "--reference-from", str(saved)), make_model=make_model,
+                        make_reference=make_reference)
+    args = parse(inputs, "--reference-from", str(saved), "--sample", "2")
+    args.against = "other:scorer"
+    with pytest.raises(SystemExit, match="not --against other:scorer"):
+        vercel_eval.run(args, make_model=make_model, make_reference=make_reference)
+
+
 def test_the_reasoning_effort_reaches_the_gateway_and_the_report(inputs, gateway, monkeypatch):
     monkeypatch.setattr(vercel_eval, "keychain_key", lambda service, what: KEY)
     made = vercel_eval.vercel_maker("medium")("acme/strict")

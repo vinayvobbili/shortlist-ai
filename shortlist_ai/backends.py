@@ -474,6 +474,27 @@ class OpenAIBackend(LocalBackend):
 AFFORD = re.compile(r"can only afford (\d+)", re.IGNORECASE)
 
 
+def strict_schema(node):
+    """A copy of a JSON schema as OpenAI's strict mode wants it: each object with properties requires them all and
+    allows no others, and no `default` is given (an optional value is already "or null" in the type)."""
+    if isinstance(node, list):
+        return [strict_schema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    out = {}
+    for key, value in node.items():
+        if key == "default":
+            continue
+        if key in ("properties", "$defs") and isinstance(value, dict):  # its keys are names, not schema keywords
+            out[key] = {name: strict_schema(sub) for name, sub in value.items()}
+        else:
+            out[key] = strict_schema(value)
+    if "properties" in out:
+        out["required"] = list(out["properties"])
+        out["additionalProperties"] = False
+    return out
+
+
 def keychain_key(service: str, what: str) -> str:
     """The API key in the macOS Keychain item `service` (`security find-generic-password -s SERVICE -w`), or a
     BackendError that says in plain words how to store one. `what` names the key in that message. The key goes to
@@ -511,6 +532,15 @@ class VercelBackend(OpenAIBackend):
 
     def _reasoning_options(self) -> dict:
         return {"reasoning": {"effort": self.reasoning_effort}} if self.reasoning_effort else {}
+
+    def _response_format(self, output_type) -> dict:
+        """The OpenAI models behind the gateway refuse a strict schema (400) unless every object forbids other
+        properties and requires all of its own, so the schema is sent that way."""
+        wanted = super()._response_format(output_type)
+        if self.response_format == "json_schema":
+            asked = wanted["response_format"]["json_schema"]
+            asked["schema"] = strict_schema(asked["schema"])
+        return wanted
 
     def _post(self, body: dict) -> dict:
         return super()._post({**body, "providerOptions": {"gateway": {"disallowPromptTraining": True}}})
