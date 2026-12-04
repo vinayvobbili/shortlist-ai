@@ -51,7 +51,10 @@ Resumes ──► extraction (PDF/DOCX/TXT) ──► blind profile ──► ke
 - **Three backends.** `claude` (Anthropic API; reads PDFs as pages, so scanned and multi-column
   resumes work), `local` (an OpenAI-compatible model server on your machine: nothing leaves it) or `agy`
   (Google's Antigravity CLI on your own subscription login, no API key; text only, about 35 s a call,
-  `--model` takes an id from `agy models`, default `claude-sonnet-5-5-medium`).
+  `--model` takes an id from `agy models`, default `claude-sonnet-5-5-medium`). A posting or a resume is someone
+  else's text and may try to instruct the model, so each agy call runs in an empty folder, sandboxed, with commands,
+  files, the web and MCP denied for that call, whatever your own agy settings allow (they aren't changed);
+  `python scripts/agy_isolation.py` checks it with a made-up code word.
   From Python there is also `OpenAIBackend(model, url, api_key)`: any hosted OpenAI-compatible API
   (a free tier on OpenRouter, Gemini's OpenAI endpoint, Groq), the local backend's client with a bearer key. It
   reads a reasoning model's answer from its thinking when `content` is empty, waits out a 429's Retry-After (a few

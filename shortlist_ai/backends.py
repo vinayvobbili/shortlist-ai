@@ -12,7 +12,7 @@ instance of a Pydantic model.
 - VercelBackend: Vercel's AI Gateway (one OpenAI-compatible endpoint for many providers' models, named by id,
   like "amazon/ergo-1.0"): an OpenAIBackend with the gateway's url and a key read from the macOS Keychain.
 - AgyBackend: Google's Antigravity CLI (`agy`) on your own subscription login, no API key. Text only.
-  Each call starts the CLI in an empty temporary directory, sandboxed, so its tools find nothing.
+  Each call starts the CLI in an empty temporary directory, sandboxed, with every tool denied for that call.
 """
 
 import json
@@ -507,11 +507,21 @@ QUOTA_WORDS =re.compile(r"quota|rate.?limit|usage limit|limit (reached|exceeded)
                          re.IGNORECASE)
 
 
+# What agy may do while it answers: nothing. The text it reads (a posting, a resume) is someone else's and may try to
+# instruct it. --sandbox and an empty folder alone don't stop that: whatever your own agy settings allow (`cat`, say)
+# would still run and could read any file. A deny rule beats every allow rule, and --settings holds for this call only
+# (nothing is saved). scripts/agy_isolation.py checks it on your machine with a made-up code word.
+AGY_DENIED = ("command", "unsandboxed", "read_file", "write_file", "read_url", "execute_url", "mcp")
+AGY_SETTINGS = {"permissions": {"allow": [], "deny": [f"{action}(*)" for action in AGY_DENIED]},
+                "enableTerminalSandbox": True}
+
+
 class AgyBackend:
     """Antigravity CLI: `agy -p PROMPT --output-format json --json-schema SCHEMA` run in an empty temporary
-    directory with --sandbox. agy has no system-prompt option, so the system text opens the prompt. A failed
-    call (agy missing, a timeout, a status other than SUCCESS, quota used up, an answer that isn't the schema)
-    raises BackendError, so a caller with another backend to try can move on."""
+    directory with --sandbox and, for that call alone, every tool denied (AGY_SETTINGS). agy has no system-prompt
+    option, so the system text opens the prompt. A failed call (agy missing or too old to know --settings, a
+    timeout, a status other than SUCCESS, quota used up, an answer that isn't the schema) raises BackendError, so a
+    caller with another backend to try can move on."""
     name = "agy"
     reads_documents = False
     executable = "agy"
@@ -519,6 +529,7 @@ class AgyBackend:
     def __init__(self, model: str = AGY_MODEL, timeout: float = 180.0):
         self.model = model
         self.timeout = timeout  # seconds for one call; agy itself is told a little less
+        self.settings: dict | None = AGY_SETTINGS  # None only for the isolation check's comparison run
         self.usage = Usage()
 
     def _run(self, prompt: str, schema: str) -> dict:
@@ -528,6 +539,8 @@ class AgyBackend:
         args = [exe, "-p", prompt, "--output-format", "json", "--model", self.model, "--sandbox",
                 "--disable-slash-commands", "--json-schema", schema,
                 "--print-timeout", f"{max(int(self.timeout) - 10, 10)}s"]
+        if self.settings:
+            args += ["--settings", json.dumps(self.settings)]
         with tempfile.TemporaryDirectory(prefix="agy-") as empty:
             try:
                 done = subprocess.run(args, cwd=empty, stdin=subprocess.DEVNULL, capture_output=True, text=True,

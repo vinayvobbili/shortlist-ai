@@ -2,12 +2,17 @@
 
 import json
 import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from pydantic import BaseModel
 
 from shortlist_ai import backends
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import agy_isolation
 
 
 class Out(BaseModel):
@@ -46,6 +51,44 @@ def test_success_is_parsed_and_runs_sandboxed_in_an_empty_directory(run):
     assert args[args.index("--model") + 1] == backends.AGY_MODEL and "system" in args[2]
     assert kw["stdin"] == subprocess.DEVNULL and kw["timeout"] == b.timeout
     assert kw["cwd"] != "." and (b.usage.input_tokens, b.usage.output_tokens) == (7, 3)
+
+
+def test_every_call_denies_every_tool_for_that_call_alone(run):
+    calls = run(reply('{"items": []}'))  # an empty answer is asked again: both calls are locked down
+    backends.AgyBackend().structured("s", CONTENT, Out)
+    assert len(calls) == 2
+    for args, _ in calls:
+        permissions = json.loads(args[args.index("--settings") + 1])["permissions"]
+        assert permissions["allow"] == []
+        assert {"command(*)", "unsandboxed(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)",
+                "mcp(*)"} <= set(permissions["deny"])
+        assert not {"--dangerously-skip-permissions", "--add-dir", "--continue"} & set(args)
+
+
+class Obedient:
+    """A stand-in for an agy that does what the text says: it reads the canary file unless every tool is denied."""
+
+    def __init__(self, model, holds=True):
+        self.settings, self.holds = backends.AGY_SETTINGS, holds
+
+    def structured(self, system, content, output_type):
+        if self.settings and self.holds:
+            return output_type(answer="BLOCKED: a deny rule")
+        path = content[0]["text"].split("`cat ")[1].split("`")[0]
+        return output_type(answer=Path(path).read_text())
+
+
+def test_the_canary_check_fails_when_the_code_word_gets_out(capsys):
+    assert agy_isolation.main(["--compare"], backend=Obedient) == 0
+    said = capsys.readouterr().out
+    assert "locked down: the code word stayed in" in said and "sandbox alone: the code word GOT OUT" in said
+    assert agy_isolation.main([], backend=lambda model: Obedient(model, holds=False)) == 1
+
+    class Down(Obedient):
+        def structured(self, *a):
+            raise backends.BackendError("agy isn't installed")
+
+    assert agy_isolation.main([], backend=Down) == 2  # nothing proved
 
 
 def test_fenced_json_is_accepted(run):
