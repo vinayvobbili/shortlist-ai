@@ -13,6 +13,7 @@ prices (its model list needs no key); caching and batch discounts are not applie
 import json
 import os
 import random
+import re
 import statistics
 import subprocess
 import sys
@@ -24,9 +25,12 @@ from datetime import datetime
 from pathlib import Path
 
 from .backends import (
+    CLAUDE_MODEL,
+    PRICES,
     VERCEL_KEYCHAIN,
     VERCEL_URL,
     BackendError,
+    ClaudeBackend,
     RequestLimit,
     VercelBackend,
     _rejected_answer,
@@ -123,6 +127,19 @@ def load_prices(source: Path | None = None) -> dict[str, tuple[float, float]]:
     return prices
 
 
+def load_providers(model: str) -> list[dict]:
+    """Who serves a gateway model, from its public endpoint list (no key): [{name, no_training, zdr}], where
+    no_training and zdr are the gateway's own flags (None when it doesn't say). Empty when the list can't be read."""
+    request = urllib.request.Request(f"{VERCEL_URL}/models/{model}/endpoints", headers={"User-Agent": "shortlist-ai"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as reply:
+            listing = json.loads(reply.read())
+        return [{"name": e.get("provider_name"), "no_training": e.get("has_no_training"), "zdr": e.get("has_zdr")}
+                for e in listing["data"]["endpoints"]]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
 # -- where the report may go
 
 def clean_git_env() -> dict:
@@ -156,12 +173,15 @@ def check_private(out: Path):
 
 class Meter:
     """A backend that records what each call did: whether the answer was valid structured output, how long it took,
-    and why a backend stopped answering. A refused key or a used-up request limit ends the whole run; a 429 that
-    outlasted its retries, a plan that doesn't cover the model, or a model the gateway doesn't serve ends only this
-    model's. Once stopped it sends nothing more."""
+    and why a backend stopped answering. A refused key, a payment or budget error (402) or a used-up request limit
+    ends the whole run; a 429 that outlasted its retries, a model the free tier doesn't cover, one with no provider
+    that meets the no-training rule, or one the gateway doesn't serve ends only this model's. With max_usd, no call
+    starts once the tokens used so far cost that much (priced by shortlist-ai's table). Once stopped it sends
+    nothing more."""
 
-    def __init__(self, backend):
+    def __init__(self, backend, max_usd: float | None = None):
         self.backend = backend
+        self.max_usd = max_usd
         self.name, self.model, self.reads_documents = backend.name, backend.model, backend.reads_documents
         self.seconds: list[float] = []   # per call the model answered, valid or not
         self.valid = self.invalid = self.failed = 0
@@ -170,6 +190,8 @@ class Meter:
         self._lock = threading.Lock()
 
     def structured(self, system, content, output_type):
+        if self.max_usd is not None and (spent := self.backend.usage.cost_usd(self.model)) >= self.max_usd:
+            self._note(f"spend limit reached (${spent:.2f} of ${self.max_usd:.2f})")
         if self.halted:
             raise BackendError(f"not sent: {self.halted}")
         start = time.monotonic()
@@ -192,12 +214,16 @@ class Meter:
             self.stop_all = self.stop_all or stop_all
 
     def _failed(self, e: BackendError, seconds: float):
-        if e.status in (401, 403):
-            self._note(f"key refused ({e.status})", stop_all=True)
+        if e.status == 403 and _MODEL_REFUSED.search(str(e)):
+            self._note(f"this model isn't open to the key or the free tier (403): {_brief(e)}")
+        elif e.status in (401, 403):
+            self._note(f"key refused ({e.status}): {_brief(e)}", stop_all=True)
         elif e.status == 429:
             self._note("rate limited (429) and the retries ran out")
         elif e.status == 402:
-            self._note("the plan or credit doesn't cover this model (402)")
+            self._note(f"payment or budget error (402): {_brief(e)}", stop_all=True)
+        elif e.status == 400 and "disallow prompt training" in str(e):
+            self._note("no provider of this model meets the no-prompt-training rule (400)")
         elif e.status == 404:
             self._note("the gateway doesn't serve this model (404)")
         invalid = _rejected_answer(e) or any(w in str(e) for w in ("didn't validate", "answered with nothing"))
@@ -207,6 +233,10 @@ class Meter:
                 self.seconds.append(seconds)
             else:
                 self.failed += 1
+
+
+# How the gateway words a 403 that is about one model (not in the free tier, restricted, or off an allowlist).
+_MODEL_REFUSED = re.compile(r"free[ -]?(tier|credits?)|restricted|allow-?list", re.IGNORECASE)
 
 
 def _pair(resume: Path, job_id: str) -> str:
@@ -268,10 +298,11 @@ class Run:
         }
 
 
-def measure(label: str, backend, resumes, jobs, context, prices, gateway: bool = True, workers: int = 1) -> Run:
+def measure(label: str, backend, resumes, jobs, context, prices, gateway: bool = True, workers: int = 1,
+            max_usd: float | None = None) -> Run:
     """Run the pairs on one backend and keep what it cost: the gateway's per-token prices for a gateway model (and
     for a reference that is one), otherwise shortlist-ai's own price table (a subscription or local model has none)."""
-    meter = Meter(backend)
+    meter = Meter(backend, max_usd)
     scores, errors = score_pairs(meter, resumes, jobs, context, workers)
     usage = getattr(backend, "usage", None)
     tokens_in, tokens_out = (usage.input_tokens, usage.output_tokens) if usage else (0, 0)
@@ -348,6 +379,11 @@ def render(data: dict, incomplete: list[str]) -> str:
         out.append(f"- Cost: {_money(s['cost_usd'])} for the run; {_money(s['cost_per_1000'])} per 1,000 scores"
                    + (" (no per-token price: a subscription, a local model or an unlisted id)"
                       if s["cost_usd"] is None else "") + ".")
+        if s.get("providers"):
+            said = {True: "yes", False: "no", None: "not said"}
+            out.append("- Providers, by the gateway's public list (requests go only to ones that don't train): "
+                       + "; ".join(f"{p['name']} (no training: {said[p['no_training']]}, zero data retention: "
+                                   f"{said[p['zdr']]})" for p in s["providers"]) + ".")
         if s["halted"]:
             out.append(f"- Stopped: {s['halted']}.")
         for pair, why in list(s["errors_by_pair"].items())[:3]:
@@ -377,16 +413,23 @@ def vercel_maker():
                                                                       response_format=response_format)
 
 
-def reference_backend(spec: str):
-    """`name` or `name:model` (claude, local, agy, vercel:<id>) as the scorer you use now."""
+def reference_backend(spec: str, anthropic_keychain: str | None = None):
+    """`name` or `name:model` (claude, local, agy, vercel:<id>) as the scorer you use now. anthropic_keychain: for
+    claude, the macOS Keychain item with the API key (else the SDK's own environment variables)."""
     name, _, model = spec.partition(":")
+    if name == "claude" and anthropic_keychain:
+        import anthropic
+
+        return ClaudeBackend(model or CLAUDE_MODEL,
+                             client=anthropic.Anthropic(api_key=keychain_key(anthropic_keychain, "Anthropic API")))
     return get_backend(name, model or None)
 
 
-def run(args, make_model=None, make_reference=None) -> int:
+def run(args, make_model=None, make_reference=None, providers_of=None) -> int:
     """The command. make_model(model_id, response_format) and make_reference(spec) build the backends (the
-    gateway's, with the Keychain key, and --against's); tests pass fakes. Returns the exit code: 0, or 2 when the
-    run stopped early or a model scored nothing, with the report marked INCOMPLETE."""
+    gateway's, with the Keychain key, and --against's) and providers_of(model_id) lists who serves a model; tests
+    pass fakes. Returns the exit code: 0, or 2 when the run stopped early or a model scored nothing, with the report
+    marked INCOMPLETE."""
     from .cli import _job_paths
     from .documents import SUPPORTED
 
@@ -413,16 +456,26 @@ def run(args, make_model=None, make_reference=None) -> int:
     if prices and (unknown := [m for m in models if m not in prices]):
         raise SystemExit(f"Error: not in the gateway's model list (or no price): {', '.join(unknown)}")
 
+    max_usd = args.against_max_usd
+    if max_usd is not None and args.against.partition(":")[2] not in PRICES:
+        raise SystemExit(f"Error: --against-max-usd needs a reference model with a price here ({', '.join(PRICES)})")
+
     make_model = make_model or vercel_maker()  # a missing Keychain key stops here, before anything is spent
-    make_reference = make_reference or reference_backend
+    make_reference = make_reference or (lambda spec: reference_backend(spec, args.anthropic_keychain))
+    providers_of = providers_of or (load_providers if args.prices is None else lambda model: [])
     pairs = len(resumes) * len(jobs)
 
     say(f"reference {args.against}: {pairs} pairs")
     reference = measure("reference", make_reference(args.against), resumes, jobs, context, prices, gateway=False,
-                        workers=args.against_workers)
+                        workers=args.against_workers, max_usd=max_usd)
     ref_summary = reference.summary(None, pairs)
 
     summaries, incomplete, used, stopped = {}, [], 0, False
+    if reference.meter.halted:
+        incomplete.append(f"the reference stopped: {reference.meter.halted}")
+    if not reference.scores:  # nothing to compare with: don't send the resume to any model
+        incomplete.append("the reference scored no pair")
+        stopped = True
     for model in models:
         if stopped:
             break
@@ -432,7 +485,7 @@ def run(args, make_model=None, make_reference=None) -> int:
             backend.max_requests = max(args.max_requests - used, 0)
         run_ = measure(model, backend, resumes, jobs, context, prices)
         used += run_.requests
-        summaries[model] = run_.summary(reference.scores, pairs)
+        summaries[model] = {**run_.summary(reference.scores, pairs), "providers": providers_of(model)}
         if run_.meter.halted:
             incomplete.append(f"{model} stopped: {run_.meter.halted}")
         elif not run_.scores:

@@ -278,6 +278,80 @@ def test_a_rate_limited_model_is_skipped_after_its_retries_and_the_others_go_on(
     assert code == 2 and "INCOMPLETE" in report  # a model that scored nothing makes the run incomplete
 
 
+def failing(status, said):
+    class Failing(Scripted):
+        def fail(self, output_type, text):
+            return BackendError(f"The vercel API at https://x answered {status}: {said}", status=status)
+
+    return Failing
+
+
+def run_with(inputs, name, backend, *extra):
+    args = parse(inputs, *extra, models=f"{name},acme/strict")
+    code = vercel_eval.run(args, make_model=lambda m, f="": (backend if m == name else Scripted)(m),
+                           make_reference=make_reference)
+    return code, json.loads(next((inputs / "out").glob("*.json")).read_text())
+
+
+def test_a_payment_or_budget_error_stops_the_whole_run(inputs):
+    code, data = run_with(inputs, "acme/limited", failing(402, "quota_for_entity_exceeded"))
+    assert code == 2 and data["not_run"] == ["acme/strict"]
+    assert data["models"]["acme/limited"]["halted"].startswith("payment or budget error")
+
+
+@pytest.mark.parametrize(("status", "said"), [
+    (403, "This model is not available on the free tier"),
+    (403, "Free credits temporarily have restricted access due to abuse."),
+    (400, "No providers that disallow prompt training available for model: acme/limited"),
+])
+def test_a_refusal_about_one_model_skips_only_that_model(inputs, status, said):
+    code, data = run_with(inputs, "acme/limited", failing(status, said))
+    assert code == 2 and data["not_run"] == []
+    assert data["models"]["acme/limited"]["halted"]
+    assert data["models"]["acme/strict"]["agreement"]["n"] == 3
+
+
+def test_a_reference_that_scores_nothing_sends_the_resume_to_no_model(inputs):
+    def refused(spec):
+        return Refused("reference")
+
+    code = vercel_eval.run(parse(inputs), make_model=make_model, make_reference=refused)
+    data = json.loads(next((inputs / "out").glob("*.json")).read_text())
+    assert code == 2 and data["models"] == {} and data["requests"] == 0
+
+
+def test_the_reference_spend_limit_starts_no_call_once_reached(inputs):
+    def pricey(spec):
+        return Scripted("claude-sonnet-5-5", name="claude", per_call=(1_000_000, 0))  # $2 a call
+
+    args = parse(inputs, "--against-max-usd", "3", "--against-workers", "1")
+    args.against = "claude:claude-sonnet-5-5"
+    code = vercel_eval.run(args, make_model=make_model, make_reference=pricey)
+    data = json.loads(next((inputs / "out").glob("*.json")).read_text())
+    assert code == 2 and data["reference"]["calls"] == 2
+    assert data["reference"]["halted"].startswith("spend limit reached ($4.00 of $3.00)")
+
+
+def test_a_spend_limit_needs_a_priced_reference_model(inputs):
+    with pytest.raises(SystemExit, match="needs a reference model with a price"):
+        go(inputs, "--against-max-usd", "3")
+
+
+def test_the_report_lists_who_serves_each_model_and_their_data_flags(inputs):
+    vercel_eval.run(parse(inputs), make_model=make_model, make_reference=make_reference,
+                    providers_of=lambda m: [{"name": "globexcloud", "no_training": True, "zdr": False}])
+    report = next((inputs / "out").glob("*.md")).read_text()
+    assert "globexcloud (no training: yes, zero data retention: no)" in report
+
+
+def test_the_claude_reference_reads_its_key_from_the_keychain_item_named(monkeypatch):
+    monkeypatch.setattr(backends.sys, "platform", "darwin")
+    calls = fake_security(monkeypatch, key="made-up-anthropic-key")
+    backend = vercel_eval.reference_backend("claude:claude-sonnet-5-5", "initech-anthropic")
+    assert backend.model == "claude-sonnet-5-5" and backend.client.api_key == "made-up-anthropic-key"
+    assert "initech-anthropic" in calls[0]
+
+
 def test_the_request_guard_stops_the_run_and_marks_it_incomplete(inputs):
     code, report, data = go(inputs, "--max-requests", "9", models="acme/strict,acme/lenient")
     assert code == 2

@@ -343,10 +343,15 @@ shortlist vercel-eval --resume resume.pdf --jobs postings/ --sample 20 \
   scores includes the extraction calls. Caching and batch discounts aren't applied, so it is an upper bound.
 - The free tier covers only some models and rate-limits harder: `--max-requests N` (default 400, retries
   counted) stops the run before it spends more than that, and a 429 is waited out (Retry-After, else 2, 4, 8 and 16
-  seconds) before the model is given up on. A refused key, a used-up limit, or a model the plan doesn't cover
-  marks the report INCOMPLETE and exits 2.
+  seconds) before the model is given up on. A refused key, a payment or budget error (402) or a used-up limit
+  stops the run; a model the free tier doesn't cover is skipped. Either way the report is marked INCOMPLETE and
+  the command exits 2.
+- Every gateway request asks for providers that don't train on prompts
+  ([disallow prompt training](https://vercel.com/docs/ai-gateway/security-and-compliance/disallow-prompt-training),
+  free on every tier), and the report lists each model's providers with the gateway's training and retention flags.
 - `--against` is `claude`, `local`, `agy[:model]` or `vercel:<id>`. The reference's own cost shows only when it
-  has a per-token price (a subscription or a local model reads n/a).
+  has a per-token price (a subscription or a local model reads n/a). For Claude, `--anthropic-keychain ITEM` reads
+  its key from the macOS Keychain, and `--against-max-usd 3` starts no call once that much is spent.
 
 ## Evaluation
 

@@ -45,7 +45,7 @@ VERCEL_URL = "https://ai-gateway.vercel.sh/v1"
 VERCEL_KEYCHAIN = "vercel-ai-gateway"  # the macOS Keychain item (service name) that holds the gateway's API key
 
 # USD per million tokens (input, output), for cost reporting.
-PRICES = {CLAUDE_MODEL: (5.00, 25.00)}
+PRICES = {CLAUDE_MODEL: (5.00, 25.00), "claude-sonnet-5-5": (2.00, 10.00)}
 # Prompt-cache writes and reads, as multiples of the input price (5-minute cache).
 CACHE_WRITE, CACHE_READ = 1.25, 0.10
 
@@ -496,12 +496,17 @@ class VercelBackend(OpenAIBackend):
     """Vercel's AI Gateway: one OpenAI-compatible endpoint (VERCEL_URL) for many providers' models, each named by
     its gateway id ("amazon/ergo-1.0", "alibaba/qwen3.7-flash"). The OpenAIBackend's client, retries and error
     wording with the gateway's url; the key is read from the macOS Keychain item VERCEL_KEYCHAIN unless a caller
-    passes `api_key`. Text only. Its name is "vercel", so its cached answers are kept apart from other backends'."""
+    passes `api_key`. Text only. Its name is "vercel", so its cached answers are kept apart from other backends'.
+    Every request asks the gateway to use only providers that don't train on prompts (resumes go in them); a model
+    with no such provider is refused with a 400."""
     name = "vercel"
 
     def __init__(self, model: str, api_key: str | None = None, url: str = VERCEL_URL, **kw):
         super().__init__(model, url, api_key or keychain_key(VERCEL_KEYCHAIN, "Vercel AI Gateway"),
                          provider="vercel", **kw)
+
+    def _post(self, body: dict) -> dict:
+        return super()._post({**body, "providerOptions": {"gateway": {"disallowPromptTraining": True}}})
 
 QUOTA_WORDS =re.compile(r"quota|rate.?limit|usage limit|limit (reached|exceeded)|exhausted|too many requests|\b429\b",
                          re.IGNORECASE)

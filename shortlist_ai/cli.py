@@ -297,6 +297,11 @@ def build_parser() -> argparse.ArgumentParser:
                    "tier is small")
     p.add_argument("--against-workers", type=int, default=3, metavar="N",
                    help="Calls at once on the reference (agy takes a few); the gateway models go one at a time")
+    p.add_argument("--anthropic-keychain", metavar="ITEM",
+                   help="With --against claude:..., the macOS Keychain item that holds the Anthropic API key "
+                   "(default: ANTHROPIC_API_KEY)")
+    p.add_argument("--against-max-usd", type=float, metavar="USD",
+                   help="Start no reference call once its tokens have cost this much (a priced Claude model)")
     p.add_argument("--prices", type=Path, metavar="FILE",
                    help="A saved copy of the gateway's model list (default: fetch the public list)")
     p.add_argument("--response-format", choices=["json_schema", "json_object", "none"], default="json_schema",

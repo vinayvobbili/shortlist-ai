@@ -58,6 +58,7 @@ def test_it_posts_to_chat_completions_with_the_bearer_key_and_the_model_id(serve
     assert body["model"] == "amazon/ergo-1.0"
     assert body["response_format"]["type"] == "json_schema"
     assert body["response_format"]["json_schema"]["strict"] is True
+    assert body["providerOptions"] == {"gateway": {"disallowPromptTraining": True}}
     assert "reasoning" not in body  # only OpenRouter takes that field; the gateway gets none
 
 
