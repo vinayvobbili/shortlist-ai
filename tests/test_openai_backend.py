@@ -33,6 +33,14 @@ def test_it_sends_the_bearer_key_and_the_model(server):
     assert body["response_format"]["type"] == "json_schema"
 
 
+def waiting(server, **kw):
+    """A backend that records its retry waits instead of sleeping them."""
+    backend = make(server, **kw)
+    backend.slept = []
+    backend.sleep = backend.slept.append
+    return backend
+
+
 def test_the_key_never_appears_in_an_error(server):
     server.reply = lambda body: (500, {"error": {"message": "boom"}})
     with pytest.raises(backends.BackendError) as caught:
@@ -42,14 +50,18 @@ def test_the_key_never_appears_in_an_error(server):
 
 def test_a_429_names_the_provider_and_the_status(server):
     server.reply = lambda body: (429, {"error": {"message": "Too many requests"}})
+    backend = waiting(server)
     with pytest.raises(backends.BackendError, match=r"The acme API at http://.* answered 429: Too many requests"):
-        make(server).structured("sys", POSTING, Out)
+        backend.structured("sys", POSTING, Out)
+    assert len(backend.slept) == backend.RETRIES
 
 
 def test_a_5xx_reads_as_the_api_answering_5xx(server):
     server.reply = lambda body: (503, {"error": "overloaded"})
+    backend = waiting(server)
     with pytest.raises(backends.BackendError, match=r"API at http://\S+ answered 503: overloaded"):
-        make(server).structured("sys", POSTING, Out)
+        backend.structured("sys", POSTING, Out)
+    assert backend.slept == [2.0, 4.0, 8.0, 16.0]
 
 
 @pytest.mark.parametrize("code", [401, 403])
@@ -134,13 +146,6 @@ def test_openrouter_gets_the_reasoning_effort_and_others_do_not(server):
     assert router._reasoning_options() == {"reasoning": {"effort": "low"}}
     off = backends.OpenAIBackend("acme/m", "https://openrouter.ai/api/v1", KEY, reasoning_effort=None)
     assert off._reasoning_options() == {}
-
-
-def waiting(server, **kw):
-    backend = make(server, **kw)
-    backend.slept = []
-    backend.sleep = backend.slept.append
-    return backend
 
 
 def test_a_429_waits_what_retry_after_says_then_succeeds(server):
