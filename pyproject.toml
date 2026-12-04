@@ -32,7 +32,7 @@ Issues = "https://github.com/vinayvobbili/shortlist-ai/issues"
 # The local backend needs no packages: it calls an OpenAI-compatible server. Kept (empty) so
 # `pip install 'shortlist-ai[local]'` in existing instructions still works.
 local = []
-dev = ["pytest>=8", "pymupdf>=1.24", "ruff>=0.14"]
+dev = ["pytest>=8", "pytest-xdist", "pymupdf>=1.24", "ruff>=0.14"]
 
 [project.scripts]
 shortlist = "shortlist_ai.cli:main"

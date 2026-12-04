@@ -19,4 +19,4 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       # No API key or model needed: tests use a deterministic fake backend.
-      - run: pytest -q
+      - run: pytest -q -n auto

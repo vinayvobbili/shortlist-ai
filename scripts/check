@@ -10,20 +10,23 @@ VERSIONS=(3.13)
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/check [--python VERSION]...
+Usage: scripts/check [--serial] [--python VERSION]...
 
-Runs ruff and pytest, then the privacy audit (when PRE_PUSH_AUDIT is set), like CI does.
+Runs ruff and pytest (every core, in parallel), then the privacy audit (when PRE_PUSH_AUDIT is set), like CI does.
 
   --python VERSION   run on this Python (for example 3.11) instead of the default, 3.13; repeat it to
                      run several (--python 3.11 --python 3.13). The environments are .venv-pyVERSION.
+  --serial           run the tests one at a time instead of on every core (to chase an order-dependent failure)
   -h, --help         show this help
 USAGE
 }
 
 chosen=()
+SERIAL=0
 while (($#)); do
   case "$1" in
     -h|--help) usage; exit 0 ;;
+    --serial) SERIAL=1; shift ;;
     --python|--python=*)
       if [[ "$1" == --python=* ]]; then v="${1#--python=}"; shift
       else
@@ -43,8 +46,16 @@ for v in "${VERSIONS[@]}"; do
   uv venv --quiet --allow-existing --python "$v" "$env"
   VIRTUAL_ENV="$env" uv pip install --quiet -e ".[dev]"
   "$env/bin/ruff" check .
+  # One worker per core (pytest-xdist, in the dev extra).
+  workers=(-n auto)
+  if ((SERIAL)); then
+    workers=()
+  elif ! "$env/bin/python" -c "import xdist" 2>/dev/null; then
+    echo "scripts/check: pytest-xdist isn't installed in $env, so the tests run one at a time (pip install pytest-xdist)" >&2
+    workers=()
+  fi
   # No API key or model needed: tests use a deterministic fake backend.
-  "$env/bin/python" -m pytest -q
+  "$env/bin/python" -m pytest -q ${workers[@]+"${workers[@]}"}
 done
 
 # PRE_PUSH_AUDIT: a command that checks a repository for personal data and exits non-zero if it finds any;
