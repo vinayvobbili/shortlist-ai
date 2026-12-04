@@ -311,6 +311,38 @@ def test_a_refusal_about_one_model_skips_only_that_model(inputs, status, said):
     assert data["models"]["acme/strict"]["agreement"]["n"] == 3
 
 
+def test_a_run_killed_partway_keeps_the_models_it_finished(inputs):
+    class Killed(Scripted):
+        def fail(self, output_type, text):
+            raise KeyboardInterrupt
+
+    args = parse(inputs, models="acme/strict,acme/lenient")
+    with pytest.raises(KeyboardInterrupt):
+        vercel_eval.run(args, make_model=lambda m, f="": (Killed if m == "acme/lenient" else Scripted)(m),
+                        make_reference=make_reference)
+    data = json.loads(next((inputs / "out").glob("*.json")).read_text())
+    assert data["models"]["acme/strict"]["agreement"]["n"] == 3
+    assert data["not_run"] == ["acme/lenient"] and "still running" in data["incomplete"]
+    assert "INCOMPLETE" in next((inputs / "out").glob("*.md")).read_text()
+    assert sorted(p.suffix for p in (inputs / "out").iterdir()) == [".json", ".md"]
+
+
+def test_each_call_prints_a_progress_line(inputs, capsys):
+    go(inputs)
+    assert "acme/strict: call 7 ok in" in capsys.readouterr().err
+
+
+def test_the_reasoning_effort_reaches_the_gateway_and_the_report(inputs, gateway, monkeypatch):
+    monkeypatch.setattr(vercel_eval, "keychain_key", lambda service, what: KEY)
+    made = vercel_eval.vercel_maker("medium")("acme/strict")
+    made.base_url = gateway.url
+    args = parse(inputs, "--reasoning-effort", "medium")
+    assert vercel_eval.run(args, make_model=lambda m, f="": made, make_reference=make_reference) == 0
+    assert all(body["reasoning"] == {"effort": "medium"} for _, body in gateway.requests)
+    assert all(body["max_tokens"] == 16384 for _, body in gateway.requests)
+    assert "Reasoning effort asked of the gateway models: medium." in next((inputs / "out").glob("*.md")).read_text()
+
+
 def test_a_reference_that_scores_nothing_sends_the_resume_to_no_model(inputs):
     def refused(spec):
         return Refused("reference")

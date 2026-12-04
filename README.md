@@ -346,6 +346,10 @@ shortlist vercel-eval --resume resume.pdf --jobs postings/ --sample 20 \
   seconds) before the model is given up on. A refused key, a payment or budget error (402) or a used-up limit
   stops the run; a model the free tier doesn't cover is skipped. Either way the report is marked INCOMPLETE and
   the command exits 2.
+- `--reasoning-effort low|medium|high` sets how long the gateway models think (their reasoning tokens are billed
+  as output). Without it each model uses its own default, which can cost several times more.
+- The report is saved after the reference and after each model, so a run that is stopped or killed keeps what it
+  finished; each call prints a progress line.
 - Every gateway request asks for providers that don't train on prompts
   ([disallow prompt training](https://vercel.com/docs/ai-gateway/security-and-compliance/disallow-prompt-training),
   free on every tier), and the report lists each model's providers with the gateway's training and retention flags.

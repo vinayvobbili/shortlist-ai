@@ -179,9 +179,10 @@ class Meter:
     starts once the tokens used so far cost that much (priced by shortlist-ai's table). Once stopped it sends
     nothing more."""
 
-    def __init__(self, backend, max_usd: float | None = None):
+    def __init__(self, backend, max_usd: float | None = None, label: str | None = None):
         self.backend = backend
         self.max_usd = max_usd
+        self.label = label                # with one, each call prints a progress line
         self.name, self.model, self.reads_documents = backend.name, backend.model, backend.reads_documents
         self.seconds: list[float] = []   # per call the model answered, valid or not
         self.valid = self.invalid = self.failed = 0
@@ -202,11 +203,17 @@ class Meter:
             raise
         except BackendError as e:
             self._failed(e, time.monotonic() - start)
+            self._progress("failed", time.monotonic() - start)
             raise
         with self._lock:
             self.valid += 1
             self.seconds.append(time.monotonic() - start)
+        self._progress("ok", time.monotonic() - start)
         return result
+
+    def _progress(self, outcome: str, seconds: float):
+        if self.label:
+            say(f"{self.label}: call {self.valid + self.invalid + self.failed} {outcome} in {seconds:.0f}s")
 
     def _note(self, halted: str, stop_all: bool = False):
         with self._lock:
@@ -302,7 +309,7 @@ def measure(label: str, backend, resumes, jobs, context, prices, gateway: bool =
             max_usd: float | None = None) -> Run:
     """Run the pairs on one backend and keep what it cost: the gateway's per-token prices for a gateway model (and
     for a reference that is one), otherwise shortlist-ai's own price table (a subscription or local model has none)."""
-    meter = Meter(backend, max_usd)
+    meter = Meter(backend, max_usd, label)
     scores, errors = score_pairs(meter, resumes, jobs, context, workers)
     usage = getattr(backend, "usage", None)
     tokens_in, tokens_out = (usage.input_tokens, usage.output_tokens) if usage else (0, 0)
@@ -358,6 +365,8 @@ def render(data: dict, incomplete: list[str]) -> str:
             f"- Cost is the gateway's public per-token price times the tokens used, extraction included, divided by "
             f"the pairs scored: a cost per 1,000 scores. No caching or batch discount is applied, so it is an upper "
             f"bound. {data['requests']} gateway requests were sent (limit {data['max_requests']}).",
+            "- Reasoning effort asked of the gateway models: "
+            f"{data.get('reasoning_effort') or 'not set (each default)'}.",
             "- Agreement is measured on the pairs both scorers scored: Spearman rank correlation, mean absolute "
             f"difference in points on the 0-100 score, and the share within {WITHIN:g} points.",
             "- Valid structured output is the share of answered calls whose answer matched the schema; an HTTP error "
@@ -405,12 +414,12 @@ def render(data: dict, incomplete: list[str]) -> str:
 
 # -- the command
 
-def vercel_maker():
+def vercel_maker(reasoning_effort: str | None = None):
     """A function that builds a gateway backend for a model id, with the key read from the Keychain once, now: a
     missing key fails here, before any call is made."""
     key = keychain_key(VERCEL_KEYCHAIN, "Vercel AI Gateway")
-    return lambda model, response_format="json_schema": VercelBackend(model, api_key=key,
-                                                                      response_format=response_format)
+    return lambda model, response_format="json_schema": VercelBackend(
+        model, api_key=key, response_format=response_format, reasoning_effort=reasoning_effort)
 
 
 def reference_backend(spec: str, anthropic_keychain: str | None = None):
@@ -460,17 +469,35 @@ def run(args, make_model=None, make_reference=None, providers_of=None) -> int:
     if max_usd is not None and args.against.partition(":")[2] not in PRICES:
         raise SystemExit(f"Error: --against-max-usd needs a reference model with a price here ({', '.join(PRICES)})")
 
-    make_model = make_model or vercel_maker()  # a missing Keychain key stops here, before anything is spent
+    make_model = make_model or vercel_maker(args.reasoning_effort)  # a missing Keychain key stops here, unspent
     make_reference = make_reference or (lambda spec: reference_backend(spec, args.anthropic_keychain))
     providers_of = providers_of or (load_providers if args.prices is None else lambda model: [])
     pairs = len(resumes) * len(jobs)
+
+    out = Path(args.out).expanduser()
+    out.mkdir(parents=True, exist_ok=True)
+    stem = out / f"vercel-eval-{datetime.now():%Y%m%d-%H%M%S}"
+    summaries, incomplete, used, stopped = {}, [], 0, False
+
+    def save(notes: list[str]):
+        """Write the report with what is measured so far: a run that is killed keeps every model it finished."""
+        not_run = [m for m in models if m not in summaries]
+        data = {"made": datetime.now().isoformat(timespec="seconds"), "resumes": len(resumes), "postings": len(jobs),
+                "pairs": pairs, "max_requests": args.max_requests, "requests": used,
+                "reasoning_effort": args.reasoning_effort,
+                "reference": ref_summary, "models": summaries, "not_run": not_run, "incomplete": notes}
+        for suffix, text in ((".json", json.dumps(data, indent=2)), (".md", render(data, notes))):
+            part = stem.with_suffix(suffix + ".part")
+            part.write_text(text, encoding="utf-8")
+            part.replace(stem.with_suffix(suffix))
 
     say(f"reference {args.against}: {pairs} pairs")
     reference = measure("reference", make_reference(args.against), resumes, jobs, context, prices, gateway=False,
                         workers=args.against_workers, max_usd=max_usd)
     ref_summary = reference.summary(None, pairs)
+    save(["still running"])
+    say(f"saved {stem.with_suffix('.md')}")
 
-    summaries, incomplete, used, stopped = {}, [], 0, False
     if reference.meter.halted:
         incomplete.append(f"the reference stopped: {reference.meter.halted}")
     if not reference.scores:  # nothing to compare with: don't send the resume to any model
@@ -491,19 +518,14 @@ def run(args, make_model=None, make_reference=None, providers_of=None) -> int:
         elif not run_.scores:
             incomplete.append(f"{model} scored no pair")
         stopped = run_.meter.stop_all
+        save([*incomplete, "still running"])
+        say(f"saved {model}: scored {len(run_.scores)} of {pairs} pairs")
     not_run = [m for m in models if m not in summaries]
     if not_run:
         incomplete.append(f"not run: {', '.join(not_run)}")
     if "request limit" in " ".join(incomplete):
         incomplete.append(f"the request limit was reached ({used} requests of {args.max_requests} allowed)")
 
-    data = {"made": datetime.now().isoformat(timespec="seconds"), "resumes": len(resumes), "postings": len(jobs),
-            "pairs": pairs, "max_requests": args.max_requests, "requests": used,
-            "reference": ref_summary, "models": summaries, "not_run": not_run, "incomplete": incomplete}
-    out = Path(args.out).expanduser()
-    out.mkdir(parents=True, exist_ok=True)
-    stem = out / f"vercel-eval-{datetime.now():%Y%m%d-%H%M%S}"
-    stem.with_suffix(".json").write_text(json.dumps(data, indent=2), encoding="utf-8")
-    stem.with_suffix(".md").write_text(render(data, incomplete), encoding="utf-8")
+    save(incomplete)
     say(f"wrote {stem.with_suffix('.md')}")
     return 2 if incomplete else 0

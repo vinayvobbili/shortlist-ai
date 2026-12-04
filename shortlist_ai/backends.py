@@ -498,12 +498,19 @@ class VercelBackend(OpenAIBackend):
     wording with the gateway's url; the key is read from the macOS Keychain item VERCEL_KEYCHAIN unless a caller
     passes `api_key`. Text only. Its name is "vercel", so its cached answers are kept apart from other backends'.
     Every request asks the gateway to use only providers that don't train on prompts (resumes go in them); a model
-    with no such provider is refused with a 400."""
+    with no such provider is refused with a 400.
+    reasoning_effort ("low", "medium", "high", ...) goes as the gateway's `reasoning` object; None sends nothing and
+    the model uses its own default. The output room starts at 16384 tokens: a reasoning model that is cut off at a
+    smaller limit is billed for that answer and again for the retry."""
     name = "vercel"
 
     def __init__(self, model: str, api_key: str | None = None, url: str = VERCEL_URL, **kw):
+        kw = {"max_tokens": 16384, "reasoning_effort": None, **kw}
         super().__init__(model, url, api_key or keychain_key(VERCEL_KEYCHAIN, "Vercel AI Gateway"),
                          provider="vercel", **kw)
+
+    def _reasoning_options(self) -> dict:
+        return {"reasoning": {"effort": self.reasoning_effort}} if self.reasoning_effort else {}
 
     def _post(self, body: dict) -> dict:
         return super()._post({**body, "providerOptions": {"gateway": {"disallowPromptTraining": True}}})
