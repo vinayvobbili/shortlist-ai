@@ -40,8 +40,8 @@ experience. This set checks that failure in both directions:
 ## Results so far
 
 Used once, for the certification/skills-list scoring rule (commit `4bc7cbb`). Verdict agreement
-was 41/44 both before and after: one fewer too-lenient verdict, one more too-strict. See the main
-README's "A scorer fix, checked on held-out data". A second pass ran each version with three
+was 41/44 both before and after: one fewer too-lenient verdict, one more too-strict. See the
+guide's (GUIDE.md) "A scorer fix, checked on held-out data". A second pass ran each version with three
 requirement orderings (`--repeats 3`) to measure noise; the first ordering reproduced the original
 results exactly. Later rerun as a regression check for computing years in code: still 41/44 in
 every ordering. Rerun again for the quote-check fix for shortened list lines: 41–42/44 (one

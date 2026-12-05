@@ -45,5 +45,5 @@ Platform") must still count when the work is squarely in it, and one role can co
 
 Used once, for the main / touches / no judgment per role (commit `edb076f`), with three orderings.
 Matching expected verdicts: 29 of 29 in every ordering, against 26–28 for the original scorer and
-26 for the yes/no version. See the main README's "Years of experience, computed in code".
+26 for the yes/no version. See GUIDE.md's "Years of experience, computed in code".
 **This set has now been seen.**

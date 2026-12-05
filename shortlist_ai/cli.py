@@ -123,6 +123,9 @@ def cmd_fairness(args, backend, cache):
             resumes[p.stem] = extract_resume(p, backend, cache).resume
         except Exception as e:
             print(f"skip {p.name}: {e}", file=sys.stderr)
+    if not resumes:  # "0/0 identical" would read as a pass
+        sys.exit("No resume could be read, so nothing was checked. A model extracts each one first: set "
+                 "ANTHROPIC_API_KEY, or use --backend local.")
 
     out = ["# Fairness report", "", "## 1. Leak check (blind profiles across name/pronoun variants)", "",
            "| Candidate | Identical across variants |", "|---|---|"]

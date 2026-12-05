@@ -44,5 +44,5 @@ engineer then SRE, about 2½ + 2 years against "4+"), expected `met`.
 Used once, for computing years in code with a yes/no judgment per role (commit `c441300`), and
 again for the main / touches / no version (`edb076f`). All three versions, including the original
 scorer, matched 35 of 35 in every ordering, so this set didn't separate them: the original scorer
-didn't make the mistake here. See the main README's "Years of experience, computed in code".
+didn't make the mistake here. See GUIDE.md's "Years of experience, computed in code".
 **This set has now been seen.**

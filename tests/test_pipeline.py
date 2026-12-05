@@ -328,6 +328,18 @@ def test_cli_jobs_takes_a_context_file(tmp_path, monkeypatch, capsys):
     assert "Ran Spark jobs nightly" in backend.requests[0]
 
 
+def test_leak_check_with_nothing_read_is_not_a_pass(tmp_path, monkeypatch, capsys):
+    class Down(FakeBackend):
+        def structured(self, system, content, output_type):
+            raise RuntimeError("no credentials")
+
+    write(tmp_path, "alice", "Python")
+    monkeypatch.setattr("shortlist_ai.cli.get_backend", lambda name, model=None: Down())
+    with pytest.raises(SystemExit, match="nothing was checked"):
+        main(["fairness", "--no-cache", str(tmp_path)])
+    assert "identical" not in capsys.readouterr().out
+
+
 def test_stability_cli(tmp_path, monkeypatch, capsys):
     write(tmp_path, "alice", "Python, Spark")
     (tmp_path / "reqs.json").write_text(JOB.model_dump_json())
