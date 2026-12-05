@@ -1,6 +1,12 @@
 from datetime import date
 
-from shortlist_ai.blind import blind_profile, format_duration, months_between, total_experience_months
+from shortlist_ai.blind import (
+    blind_profile,
+    format_duration,
+    months_between,
+    scrub_context,
+    total_experience_months,
+)
 from shortlist_ai.schema import Experience
 
 TODAY = date(2026, 9, 1)
@@ -17,6 +23,21 @@ def test_pronouns_neutralized(resume):
     profile = blind_profile(resume, TODAY)
     assert " she " not in profile and " her " not in profile
     assert "they led IR" in profile and "led their team" in profile
+
+
+def test_only_real_titles_and_pronouns_removed():
+    for kept in ["MS in Computer Science", "MS, Computer Science", "BS/MS in Physics", "(MS) Data Science",
+                 "Completed an MS. Then led the team", "Ms Office and Ms SQL", "Never miss an alert",
+                 "Near Miss Reporting", "Reduced Miss Rate", "Managed MX Records", "SIR Model forecasting",
+                 "Ran the HIS migration with the SHE team"]:
+        assert scrub_context(kept, "Dana Rivera") == kept
+    for titled, plain in [("Ms. Rivera", "[candidate]"), ("Ms Okafor", "Okafor"), ("MR. SMITH", "SMITH"),
+                          ("- MS. RIVERA", "- [candidate]"), ("Miss Rivera", "[candidate]"),
+                          ("Mrs. Okafor said she led", "Okafor said they led")]:
+        assert scrub_context(titled, "Dana Rivera") == plain
+    # Letters after the name are not the name.
+    assert scrub_context("Dana Rivera holds an MS in Physics", "Dana Rivera, MS") == \
+        "[candidate] [candidate] holds an MS in Physics"
 
 
 def test_job_content_kept(resume):

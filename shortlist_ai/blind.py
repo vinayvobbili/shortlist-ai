@@ -29,7 +29,16 @@ _EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
 _URL = re.compile(r"\b(?:https?://|www\.)\S+|\b(?:linkedin|github|gitlab|twitter|x|medium|behance|dribbble)"
                   r"\.com(?:/\S*)?", re.I)
 _PHONE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
-_HONORIFIC = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Mx|Sir|Madam)\.?(?=\s)", re.I)
+# A word that can be a title, with the word after it. Whether it is one is decided in _honorific: "MS" is also a
+# degree, "miss" a verb, "MX" a mail record.
+_HONORIFIC = re.compile(r"\b(mr|mrs|ms|miss|mx|sir|madam)\b(\.?)(?=[^\S\n]+(\[candidate\]|[^\W\d_]+))", re.I)
+# Words that follow a period-less "Ms" in a degree or a product name, not in a person's.
+_NOT_A_NAME = frozenset("""Access Azure Business Computer Cyber Cybersecurity Data Degree Dynamics Engineering Excel
+    Exchange In Information Of Office Outlook PowerPoint Program Project Science SharePoint SQL Teams Visio Windows
+    Word""".split())
+# Letters after a name ("Dana Acme, MS"): not part of it, so they must not be replaced throughout the text.
+_CREDENTIALS = frozenset("BA BS CISA CISM CISSP CPA Eng II III IV Jr MA MBA MD MEng MS MSc PE Ph PhD PMP RN Sc Sr"
+                         .split())
 _PRONOUNS = {
     "he": "they", "she": "they", "him": "them", "his": "their", "her": "their",
     "hers": "theirs", "himself": "themselves", "herself": "themselves",
@@ -37,17 +46,56 @@ _PRONOUNS = {
 _PRONOUN = re.compile(r"\b(" + "|".join(_PRONOUNS) + r")\b", re.I)
 
 
+def _name_tokens(full_name: str) -> set[str]:
+    name, *suffixes = full_name.split(",")
+    words = re.split(r"[\s.]+", name)
+    words += [w for part in suffixes for w in re.split(r"[\s.]+", part) if w not in _CREDENTIALS]
+    return {w for w in words if len(w) > 1}
+
+
+def _line_around(m: re.Match) -> tuple[str, str]:
+    """The match's line: what comes before the match, and the whole line."""
+    start = m.string.rfind("\n", 0, m.start()) + 1
+    end = m.string.find("\n", m.end())
+    return m.string[start:m.start()], m.string[start:None if end < 0 else end]
+
+
+def _honorific(m: re.Match, names: set[str]) -> str:
+    """"" when the match is a title before a name, else the match as it was."""
+    title, dot, after = m.group(1), m.group(2), m.group(3)
+    if not (after == "[candidate]" or after[0].isupper()) or (title.islower() and not dot):
+        remove = False
+    elif after == "[candidate]" or after.lower() in names:
+        remove = True
+    elif title.lower() in ("miss", "sir", "madam"):  # ordinary words too: only before the candidate's own name
+        remove = False
+    elif title in ("Mr", "Mrs", "Ms", "Mx"):
+        remove = bool(dot) or after not in _NOT_A_NAME
+    elif title in ("MR", "MRS", "MX"):
+        remove = bool(dot)
+    else:  # "MS." heading a line in capitals ("MS. RIVERA"); anywhere else it is the degree
+        remove = title == "MS" and bool(dot) and after.isupper() and not _line_around(m)[0].strip(" -*•\t")
+    return "" if remove else m.group(0)
+
+
+def _pronoun(m: re.Match) -> str:
+    word = m.group(1)
+    if word.isupper():
+        line = _line_around(m)[1]
+        # In capitals among ordinary text it is an acronym (HIS, SHE, HIM), unless the whole line is capitals.
+        if any(c.islower() for c in line) or len(line.split()) < 3:
+            return word
+    repl = _PRONOUNS[word.lower()]
+    return repl.capitalize() if word[0].isupper() else repl
+
+
 def scrub(text: str, name_tokens: set[str]) -> str:
     text = _EMAIL.sub("[email]", text)
     text = _URL.sub("[link]", text)
     text = _PHONE.sub("[phone]", text)
-    text = _HONORIFIC.sub("", text)
-
-    def pronoun(m):
-        repl = _PRONOUNS[m.group(1).lower()]
-        return repl.capitalize() if m.group(1)[0].isupper() else repl
-
-    text = _PRONOUN.sub(pronoun, text)
+    names = {t.lower() for t in name_tokens}
+    text = _HONORIFIC.sub(lambda m: _honorific(m, names), text)
+    text = _PRONOUN.sub(_pronoun, text)
     for token in name_tokens:
         text = re.sub(rf"\b{re.escape(token)}\b", "[candidate]", text, flags=re.I)
     return re.sub(r"[ \t]{2,}", " ", text).strip()
@@ -102,7 +150,7 @@ def total_experience_months(resume: Resume, today: date | None = None) -> int:
 
 
 def _cleaner(resume: Resume):
-    name_tokens = {t for t in re.split(r"[\s,.]+", resume.full_name) if len(t) > 1}
+    name_tokens = _name_tokens(resume.full_name)
     # Also scrub exact contact values in case the regexes miss an unusual format.
     literals = [v for v in (resume.email, resume.phone, *[link.url for link in resume.links]) if v]
 
@@ -117,7 +165,7 @@ def scrub_context(text: str, full_name: str = "") -> str:
     """Extra facts given beside the resume (see pipeline.with_context), cleaned as the profile's free text is:
     contact details, links and gendered words removed, and the candidate's name (when given) replaced. Running
     it twice changes nothing more, so a caller can show exactly what the scorer will read."""
-    tokens = {t for t in re.split(r"[\s,.]+", full_name) if len(t) > 1}
+    tokens = _name_tokens(full_name)
     return "\n".join(scrub(line, tokens) for line in text.strip().splitlines())
 
 
