@@ -29,6 +29,7 @@ _EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
 _URL = re.compile(r"\b(?:https?://|www\.)\S+|\b(?:linkedin|github|gitlab|twitter|x|medium|behance|dribbble)"
                   r"\.com(?:/\S*)?", re.I)
 _PHONE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
+_SERIES = re.compile(r"\d{3,4}-\d{1,3}")  # a standard's number in its series: "800-53", "1800-35", "140-3"
 # A word that can be a title, with the word after it. Whether it is one is decided in _honorific: "MS" is also a
 # degree, "miss" a verb, "MX" a mail record.
 _HONORIFIC = re.compile(r"\b(mr|mrs|ms|miss|mx|sir|madam)\b(\.?)(?=[^\S\n]+(\[candidate\]|[^\W\d_]+))", re.I)
@@ -78,6 +79,13 @@ def _honorific(m: re.Match, names: set[str]) -> str:
     return "" if remove else m.group(0)
 
 
+def _phone(m: re.Match) -> str:
+    """"[phone]", unless the digits are standards numbers written side by side ("800-53 800-171", "140-2 140-3"):
+    every word of them a series number, which no phone number is written as."""
+    words = m.group(0).strip("()").split()
+    return m.group(0) if all(_SERIES.fullmatch(w.strip("()")) for w in words) else "[phone]"
+
+
 def _pronoun(m: re.Match) -> str:
     word = m.group(1)
     if word.isupper():
@@ -92,7 +100,7 @@ def _pronoun(m: re.Match) -> str:
 def scrub(text: str, name_tokens: set[str]) -> str:
     text = _EMAIL.sub("[email]", text)
     text = _URL.sub("[link]", text)
-    text = _PHONE.sub("[phone]", text)
+    text = _PHONE.sub(_phone, text)
     names = {t.lower() for t in name_tokens}
     text = _HONORIFIC.sub(lambda m: _honorific(m, names), text)
     text = _PRONOUN.sub(_pronoun, text)

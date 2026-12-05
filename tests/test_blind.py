@@ -19,6 +19,17 @@ def test_identity_signals_removed(resume):
         assert leaked not in profile, leaked
 
 
+def test_standards_numbers_are_not_a_phone():
+    for kept in ["NIST 800-53 800-171", "Mapped (800-53 800-171) controls", "FIPS 140-2 140-3",
+                 "800-53 800-37 800-61"]:
+        assert scrub_context(kept) == kept
+    for phone in ["(212) 555-0142", "212-555-0142", "212.555.0142", "212 555 0142", "800-555 0142",
+                  "1-800-555-0142", "+1 (212) 555-0142", "+44 20 7946 0958", "55501 42000", "5550142000"]:
+        out = scrub_context(f"Call {phone} today")
+        assert "[phone]" in out and not any(c.isdigit() for c in out.split("[phone]")[1]), (phone, out)
+        assert "555" not in out and "7946" not in out and "42000" not in out, (phone, out)
+
+
 def test_pronouns_neutralized(resume):
     profile = blind_profile(resume, TODAY)
     assert " she " not in profile and " her " not in profile
