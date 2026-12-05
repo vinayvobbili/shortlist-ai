@@ -28,8 +28,15 @@ _EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
 # like ASP.NET. The resume's own link URLs are also removed verbatim in blind_profile.
 _URL = re.compile(r"\b(?:https?://|www\.)\S+|\b(?:linkedin|github|gitlab|twitter|x|medium|behance|dribbble)"
                   r"\.com(?:/\S*)?", re.I)
-_PHONE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
+# It may open with a bracketed code, "(212) 555-0142" or "+(44) 20 ...", whose "(" is masked with the rest.
+_PHONE = re.compile(r"(?:\+?\(\+?\d+\)|\+?\d)[\d\s().-]{7,}\d")
 _SERIES = re.compile(r"\d{3,4}-\d{1,3}")  # a standard's number in its series: "800-53", "1800-35", "140-3"
+# A span of years, "2019-2021" or "2015 - 2019", or with months and a spaced dash, "2019-06 - 2021-08". No more digits
+# may be joined to it: "2019-2021-4455" is not one.
+_YEAR, _MONTH = r"((?:19|20)\d\d)", r"(?:0[1-9]|1[0-2])"
+_MONTH_YEAR = rf"(?:{_MONTH}[.-])?{_YEAR}(?:[.-]{_MONTH})?"
+_YEAR_SPAN = re.compile(rf"(?:{_YEAR}\s*-\s*{_YEAR}|{_MONTH_YEAR}\s+-\s+{_MONTH_YEAR})(?![.-]?\d|\s*-\s*\d)")
+_PHONE_CUE = re.compile(r"\b(?:tel|telephone|phone|mobile|cell|fax|call|whatsapp)\b[\s:.#]*$", re.I)
 # A word that can be a title, with the word after it. Whether it is one is decided in _honorific: "MS" is also a
 # degree, "miss" a verb, "MX" a mail record.
 _HONORIFIC = re.compile(r"\b(mr|mrs|ms|miss|mx|sir|madam)\b(\.?)(?=[^\S\n]+(\[candidate\]|[^\W\d_]+))", re.I)
@@ -81,9 +88,17 @@ def _honorific(m: re.Match, names: set[str]) -> str:
 
 def _phone(m: re.Match) -> str:
     """"[phone]", unless the digits are standards numbers written side by side ("800-53 800-171", "140-2 140-3"):
-    every word of them a series number, which no phone number is written as."""
-    words = m.group(0).strip("()").split()
-    return m.group(0) if all(_SERIES.fullmatch(w.strip("()")) for w in words) else "[phone]"
+    every word of them a series number, which no phone number is written as. Or they open with years in order
+    ("2019-2021") that no word introduces as a phone number: those stay, and what follows them is looked at again."""
+    found = m.group(0)
+    if all(_SERIES.fullmatch(w.strip("()")) for w in found.strip("()").split()):
+        return found
+    span = _YEAR_SPAN.match(found)
+    if span and not _PHONE_CUE.search(m.string[:m.start()]):
+        first, last = (int(year) for year in span.groups() if year)
+        if first <= last:
+            return span.group(0) + _PHONE.sub(_phone, found[span.end():])
+    return "[phone]"
 
 
 def _pronoun(m: re.Match) -> str:

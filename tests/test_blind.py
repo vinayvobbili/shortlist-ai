@@ -30,6 +30,30 @@ def test_standards_numbers_are_not_a_phone():
         assert "555" not in out and "7946" not in out and "42000" not in out, (phone, out)
 
 
+def test_year_ranges_are_not_a_phone():
+    for kept in ["2019-2021", "Led the migration 2019-2021", "Analyst (2015-2017) then lead", "2015 - 2019",
+                 "2015-2017 2019-2021", "(2019-2021) 3 teams", "2019-2021 250 users", "2019-06 - 2021-08",
+                 "06.2019 - 08.2021"]:
+        assert scrub_context(kept) == kept
+
+
+def test_phone_brackets_go_with_the_number():
+    for text, out in [("Call (212) 555-0142 today", "Call [phone] today"), ("+(44) 20 7946 0958", "[phone]"),
+                      ("(+44) 20 7946 0958", "[phone]"), ("+44 (0)20 7946 0958", "[phone]"),
+                      ("(212) 555-0142 ext. 22", "[phone] ext. 22"), ("212-555-0142 x1234", "[phone] x1234"),
+                      ("(212-555-0142)", "([phone])"), ("((212) 555-0142)", "([phone])")]:
+        assert scrub_context(text) == out
+
+
+def test_numbers_that_look_like_years_are_still_a_phone():
+    # Eight-digit numbers whose halves could be years, told apart by what is written around them or their order.
+    for text, out in [("(11) 2019-2021", "[phone]"), ("+55 11 2019-2021", "[phone]"), ("+2019 2021", "[phone]"),
+                      ("Phone: 2019-2021", "Phone: [phone]"), ("Tel. 2019-2021", "Tel. [phone]"),
+                      ("2021-2019", "[phone]"), ("2019 2021", "[phone]"), ("2019-2021-4455", "[phone]"),
+                      ("2015-2019 212 555 0142", "2015-2019 [phone]")]:
+        assert scrub_context(text) == out
+
+
 def test_pronouns_neutralized(resume):
     profile = blind_profile(resume, TODAY)
     assert " she " not in profile and " her " not in profile
