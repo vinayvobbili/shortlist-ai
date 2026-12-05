@@ -219,11 +219,19 @@ def test_cli_jobs_accepts_reviewed_requirements(tmp_path, monkeypatch, capsys):
     jobs.mkdir()
     (jobs / "fe.json").write_text(FRONTEND.model_dump_json())
     (jobs / "py.json").write_text(PYTHON_ONLY.model_dump_json())
-    monkeypatch.setattr(cli, "get_backend", lambda name, model: FakeBackend())
+    backend = FakeBackend()
+    monkeypatch.setattr(cli, "get_backend", lambda name, model: backend)
     main(["jobs", str(tmp_path / "alice.txt"), str(jobs), "--no-cache", "--format", "json"])
     out = json.loads(capsys.readouterr().out)
     assert [m["job_id"] for m in out["matches"]] == ["py", "fe"]
     assert out["matches"][1]["gaps"] == ["React"]
+    assert "usage" not in out                       # a backend that counts no tokens says nothing about them
+    backend.usage = Usage()
+    backend.usage.add(1200, 300, cache_read_tokens=50)
+    main(["jobs", str(tmp_path / "alice.txt"), str(jobs), "--no-cache", "--format", "json"])
+    assert json.loads(capsys.readouterr().out)["usage"] == {
+        "model": backend.model, "calls": 1, "input_tokens": 1200, "output_tokens": 300, "cache_write_tokens": 0,
+        "cache_read_tokens": 50}
 
 
 class OrderSensitiveBackend(FakeBackend):

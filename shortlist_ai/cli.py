@@ -105,7 +105,7 @@ def cmd_jobs(args, backend, cache):
                          context=context)
     matches.errors.update(failed)
     if args.format == "json":
-        _write(jobs_to_json(matches), args.out)
+        _write(jobs_to_json(matches, backend), args.out)
     else:
         _write(jobs_to_markdown(matches, args.top, _backend_desc(backend)), args.out)
     _cost_note(backend)

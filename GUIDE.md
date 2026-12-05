@@ -163,6 +163,8 @@ the resume, not from you, so it doubles as a to-do list for tailoring the resume
 - Postings are cached, and you can review them like in the recruiter flow: save
   `shortlist requirements posting.md --out posting.json`, edit it, and pass the `.json` instead.
 - `--backend local` keeps your resume on your machine.
+- With `--format json`, a backend that counts tokens adds `usage` (model, calls, input, output and prompt cache
+  tokens) for the run, so a script can keep its own spend ledger.
 
 <details>
 <summary>Example output (local backend, one resume against the six eval postings)</summary>

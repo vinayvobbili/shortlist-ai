@@ -88,13 +88,21 @@ def jobs_to_markdown(matches: JobMatches, top: int, backend_desc: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def jobs_to_json(matches: JobMatches) -> str:
+def jobs_to_json(matches: JobMatches, backend=None) -> str:
+    """With a backend that counts tokens, "usage" says what this run's calls used (all zero when the cache answered),
+    so a caller can keep its own spend ledger."""
+    usage = getattr(backend, "usage", None)
+    used = {} if usage is None else {"usage": {
+        "model": backend.model, "calls": usage.calls, "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens, "cache_write_tokens": usage.cache_write_tokens,
+        "cache_read_tokens": usage.cache_read_tokens}}
     return json.dumps({
         "resume": matches.resume_file,
         "flags": matches.flags,
         "matches": [{"job_id": m.job_id, "job": m.job.model_dump(), "gaps": m.gaps, **m.result.model_dump()}
                     for m in matches.matches],
         "errors": matches.errors,
+        **used,
     }, indent=2, ensure_ascii=False)
 
 
