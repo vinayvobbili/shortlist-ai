@@ -138,17 +138,53 @@ def test_only_echoes_left_means_no_evidence():
     assert any("ignored 2 evidence entries" in f for f in result.flags)
 
 
-def test_hallucinated_quotes_are_still_downgraded():
-    # Not in the profile, not the requirement's wording, not an absence note: a made-up quote.
+def test_a_quote_not_found_is_dropped_and_the_verdict_stands_on_the_rest():
+    # Not in the profile, not the requirement's wording, not an absence note: it never counts, but a real quote
+    # beside it still does, so the verdict isn't downgraded for it.
     result = finalize("c1", "c1.txt", ZOOX_JOB, PROFILE, CandidateAssessment(summary="s", assessments=[
         a("llm", "met", ["Built SOAR playbooks in Python", "Fine-tuned GPT-4 for alert triage"]),
         a("splunk", "not_met"),
         a("python", "met", ["Python"]),
     ]))
     llm = result.requirements[0]
-    assert llm.verdict == "partial" and not llm.evidence_verified
+    assert llm.verdict == "met" and llm.evidence_verified
     assert llm.unverified_quotes == ["Fine-tuned GPT-4 for alert triage"]  # the one that failed, not both
-    assert any("'llm': evidence not found" in f for f in result.flags)
+    assert ("'llm': evidence not found in profile (“Fine-tuned GPT-4 for alert triage”); dropped, met kept on "
+            "1 quote found") in result.flags
+    assert not any("downgraded" in f for f in result.flags)
+
+
+def test_made_up_quotes_alone_are_still_downgraded():
+    result = finalize("c1", "c1.txt", ZOOX_JOB, PROFILE, CandidateAssessment(summary="s", assessments=[
+        a("llm", "met", ["Fine-tuned GPT-4 for alert triage", "Led a team of 12 engineers"]),
+        a("splunk", "partial", ["Wrote 40 Splunk ES correlation searches"]),
+        a("python", "not_met", ["Taught a Python bootcamp"]),
+    ]))
+    by_id = {r.requirement_id: r for r in result.requirements}
+    assert {k: r.verdict for k, r in by_id.items()} == {"llm": "partial", "splunk": "not_met", "python": "not_met"}
+    assert not any(r.evidence_verified for r in result.requirements)
+    assert sum("downgraded" in f for f in result.flags) == 2
+    assert not any("dropped" in f for f in result.flags)  # a not_met verdict loses nothing to a bad quote
+
+
+def test_a_paraphrased_quote_beside_real_ones_keeps_a_must_have_met():
+    # The model's own words for a real line ("Built a ..." where the profile has "... a LangGraph ..."), beside
+    # quotes that are in the profile: the requirement stays met and isn't a gap.
+    job = JobSpec(title="AI Engineer", requirements=[
+        Requirement(id="llm_apis", kind="must_have",
+                    description="Experience integrating LLM APIs and frameworks and vector or search stores"),
+    ])
+    profile = ("- Staff Engineer at Globex (3 yrs)\n"
+               "  * Shipped a LangGraph multi-agent system that triages 500 tickets a day\n"
+               "Skills: OpenAI API, Claude API, pgvector, OpenSearch")
+    result = finalize("c1", "c1.txt", job, profile, CandidateAssessment(summary="s", assessments=[
+        a("llm_apis", "met", ["Built a LangGraph multi-agent system", "Skills: Claude API, pgvector, OpenSearch"]),
+    ]))
+    req = result.requirements[0]
+    assert req.verdict == "met" and req.evidence_verified
+    assert req.unverified_quotes == ["Built a LangGraph multi-agent system"]
+    assert (result.must_haves_met, result.score) == (1, 100.0)
+    assert not any("missing must-have" in f for f in result.flags)
 
 
 def test_report_marks_only_the_quote_that_failed():

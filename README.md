@@ -12,7 +12,7 @@ quotes and computes the score.
 - **Your resume against job postings:** ranks the jobs by fit and lists the must-haves your resume doesn't show.
 - **Resumes against a job:** a ranked shortlist, with a verdict and a quote for every requirement.
 - **Blind by default:** the scoring model sees no name, contact details, locations, school names or calendar dates.
-- **Checked in code:** unfound quotes downgrade the verdict and flag the result; hidden PDF text is excluded.
+- **Checked in code:** an unfound quote is dropped and flagged, and a verdict left with no quote found is downgraded; hidden PDF text is excluded.
 - **Your choice of model:** the Claude API, any OpenAI-compatible server on your machine (nothing leaves it), or
   Google's Antigravity CLI.
 

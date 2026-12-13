@@ -20,13 +20,16 @@ has only generic must-haves (a degree, years), and its central skill is a core n
 core nice-to-haves cap, so missing that skill still costs what it should. Beside a core must-have, a core
 nice-to-have doesn't cap: the posting said which central skill it requires (see cappers).
 
-Evidence that can't be found in the profile is treated as hallucinated: the
-verdict is downgraded one level and the candidate is flagged for review, with the
-quote that wasn't found. Entries that only echo the requirement or note an absence
-are set aside (and flagged) first, since they claim nothing about the candidate.
-The core cap follows the model's own verdict, not the downgraded one: a quote that
-is only slightly off (small models paraphrase) costs that requirement's credit, but
-doesn't cap a candidate who has the job's central skill.
+A quote that can't be found in the profile never counts as evidence: it is dropped
+and flagged, with the quote. The verdict stands on the quotes that were found; only
+when none are left (or a met or partial verdict came with no quote) is it treated as
+hallucinated and downgraded one level. One paraphrased quote beside real ones
+("Built a LangGraph system" for the profile's "... a LangGraph system") so no longer
+costs a requirement the real ones show. Entries that only echo the requirement or
+note an absence are set aside (and flagged) first, since they claim nothing about
+the candidate. The core cap follows the model's own verdict, not the downgraded one:
+a quote that is only slightly off (small models paraphrase) costs that requirement's
+credit, but doesn't cap a candidate who has the job's central skill.
 
 "N+ years of X" requirements are computed in code from role durations; see years.py.
 """
@@ -128,15 +131,18 @@ def finalize(candidate_id: str, source_file: str, job: JobSpec, profile: str,
             flags.append(f"'{req.id}': ignored {len(ignored)} evidence entr{'y' if len(ignored) == 1 else 'ies'} "
                          f"that quote the requirement or note an absence, not the profile")
         unverified = [q for q in a.evidence if not quote_in_profile(q, profile)]
-        verified = not unverified
+        found = [q for q in a.evidence if q not in unverified]
         verdict = judged[req.id] = a.verdict
-        if a.verdict != "not_met" and not a.evidence:
-            verified = False
-        if not verified and verdict != "not_met":
+        missing = "no quote given" if not unverified else "; ".join(
+            f"“{q[:80]}{'…' if len(q) > 80 else ''}”" for q in unverified)
+        downgraded = verdict != "not_met" and not found
+        if downgraded:
             verdict = DOWNGRADE[verdict]
-            missing = "no quote given" if not unverified else "; ".join(
-                f"“{q[:80]}{'…' if len(q) > 80 else ''}”" for q in unverified)
             flags.append(f"'{req.id}': evidence not found in profile ({missing}); downgraded {a.verdict} -> {verdict}")
+        elif unverified and verdict != "not_met":
+            flags.append(f"'{req.id}': evidence not found in profile ({missing}); dropped, {verdict} kept on "
+                         f"{len(found)} quote{'' if len(found) == 1 else 's'} found")
+        verified = (bool(found) or not unverified) and not downgraded
         tier = a.tier if verdict != "met" else None  # a met requirement is no gap; only a soft one says what covers it
         scored.append(ScoredRequirement(**{**a.model_dump(), "verdict": verdict, "tier": tier,
                                            "covered_by": a.covered_by.strip() if tier == "soft" else ""},

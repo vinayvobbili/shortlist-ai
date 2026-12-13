@@ -125,7 +125,9 @@ class RoleRelevance(BaseModel):
 class ScoredRequirement(RequirementAssessment):
     kind: Literal["must_have", "nice_to_have"]
     core: bool = False
-    evidence_verified: bool = Field(description="Every evidence quote was found in the candidate profile")
+    evidence_verified: bool = Field(description="The verdict stands on quotes found in the candidate profile (a quote "
+                                                "that wasn't is in unverified_quotes and doesn't count); false when "
+                                                "the verdict was downgraded for want of one")
     unverified_quotes: list[str] = Field(default_factory=list,
                                          description="Evidence quotes not found in the candidate profile")
     ignored_evidence: list[str] = Field(default_factory=list,
