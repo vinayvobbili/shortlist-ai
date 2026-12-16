@@ -7,6 +7,23 @@ quotes and computes the score.
 [![PyPI](https://img.shields.io/pypi/v/shortlist-ai)](https://pypi.org/project/shortlist-ai/)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
+**In short:** give it a resume and job postings. It returns a fit score for each, with a verdict and a quoted line
+from the resume for every requirement.
+
+```bash
+pip install shortlist-ai
+```
+
+**Results so far** (the repo's own small, synthetic set; a regression check, not a benchmark; details under
+[Results](#results)):
+
+- The right top candidate for 5 to 6 of 6 jobs, and the best-fitting job first for all 13 resumes that fit any job.
+- 96% of requirement verdicts (819 of 850) were the same in every order.
+- Held-out checks: 41 to 42 of 44 as expected, and 29 of 29 on the latest set.
+
+**Used by [jobwatch](https://github.com/vinayvobbili/jobwatch)**, the app that watches company job boards and scores
+new roles with shortlist-ai (`pip install 'jobwatch[score]'`).
+
 ## What it does
 
 - **Your resume against job postings:** ranks the jobs by fit and lists the must-haves your resume doesn't show.
