@@ -358,8 +358,15 @@ def test_too_few_years_alone_do_not_cap_a_core_requirement():
             RequirementAssessment(requirement_id="sql", verdict="met", evidence=["SQL"], reasoning="")])
         return finalize("c", "c.md", job, "widgets SQL", assessment)
 
-    short = scored("partial", "3 yrs 8 mos in widget design across 1 role; 7+ years required.")
+    short = scored("partial", "3 yrs 6 mos in widget design across 1 role; 7+ years required.")
     assert short.score == 75 and short.requirements[0].years_short and not short.flags
+    assert short.requirements[0].years_share == 0.5 and short.requirements[0].verdict == "partial"
+    nearly = scored("partial", "6 yrs 4 mos in widget design across 2 roles; 7+ years required.")
+    assert nearly.score == 95.2 and not nearly.flags  # 76 of 84 months
+    assert scored("partial", "1 mo in widget design across 1 role; 7+ years required.").score == 50.6
+    unknown = scored("partial", "under 1 mo in widget design across 1 role; 7+ years required. Duration unknown "
+                     "for: Engineer.")
+    assert unknown.score == 75 and unknown.requirements[0].years_share is None  # dates unknown: the flat half
     assert scored("partial", "Widget work is shown only in part.").score < 70  # short on the skill: still capped
     assert scored("not_met", "No role's main work is in widget design.").score == 40
     stored = [SimpleNamespace(requirement_id=r.requirement_id, kind=r.kind, verdict=r.verdict, core=r.core,

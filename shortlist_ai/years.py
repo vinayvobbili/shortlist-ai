@@ -27,15 +27,26 @@ _YEARS = re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:\+|or more)?\s*(?:(?:-|–|to)\s*\d
 
 ROLES_SYSTEM = YEARS_SYSTEM  # the prompts live in prompts.py; still importable from here by its old name
 
-# How assess_years words a verdict it added up, so a stored result from before `years_short` still says so.
-_ADDED_UP = re.compile(r"^(?:under 1 mo|duration unknown|\d+ (?:yrs?|mos?)(?: \d+ mos?)?) in .+? across "
-                       r"\d+ roles?; \d+(?:\.\d+)?\+ years required\.", re.S)
+# How assess_years words a verdict it added up, so a stored result from before `years_share` still says so.
+_ADDED_UP = re.compile(r"^(?:under 1 mo|(?:(?P<yrs>\d+) yrs?)? ?(?:(?P<mos>\d+) mos?)?) in .+? across "
+                       r"\d+ roles?; (?P<asked>\d+(?:\.\d+)?)\+ years required\.", re.S)
 
 
 def short_of_years(verdict: str, reasoning: str) -> bool:
     """Whether a verdict is partial only because the years added up in code fall short: the roles' main work is
     in the field asked for, for less time than asked."""
     return verdict == "partial" and bool(_ADDED_UP.match(reasoning or ""))
+
+
+def years_share(reasoning: str) -> float | None:
+    """The share of the years asked for that were added up (0 to 1), from assess_years' reasoning; None when it
+    isn't one, or says no time at all only because a role's dates are unknown."""
+    if not (m := _ADDED_UP.match(reasoning or "")):
+        return None
+    months, asked = 12 * int(m["yrs"] or 0) + int(m["mos"] or 0), round(float(m["asked"]) * 12)
+    if not asked or (not months and "Duration unknown for:" in reasoning):
+        return None
+    return min(months / asked, 1.0)
 
 
 def min_years(description: str) -> float | None:

@@ -53,9 +53,9 @@ Resumes ──► extraction (PDF/DOCX/TXT) ──► blind profile ──► ke
   skill); a core one not met caps the score at 40, and a core one partly met caps it softly at 65
   (65 plus a quarter of the rest), so a candidate can't miss the job's point and still score well.
   The core must-haves cap; a posting that lists every real requirement as preferred has none, and then
-  its core nice-to-haves cap. Too few years alone don't cap: a "7+ years of X" line with main work in X but
-  fewer years is partial (half credit, `years_short`), no more. `score_of` recomputes a stored result's score
-  from its verdicts, with no model call, after a change to this math.
+  its core nice-to-haves cap. Too few years count in proportion and never cap: a "10+ years of X" line with 5
+  years of main work in X is partial, `years_share` 0.5 is its credit (9 years: 0.9). `score_of` recomputes a
+  stored result's score from its verdicts, with no model call, after a change to this math.
 - **Gaps come in tiers.** A requirement judged partial or not met also gets a `tier` (it never changes the
   score): `hard` (a specific tool, language, credential or named kind of experience the profile shows nothing
   of), `soft` (not stated, but years, seniority or adjacent work would honestly cover it, with `covered_by`
@@ -65,7 +65,8 @@ Resumes ──► extraction (PDF/DOCX/TXT) ──► blind profile ──► ke
 - **Years of experience are added up in code.** For a requirement that states a year count
   ("3+ years of data engineering"), a separate call shows the model each role's title and work,
   without durations, and asks whether the role's main work is in that field. Code adds up the
-  durations of those roles, counting overlaps once: at least N years is met, fewer is partial,
+  durations of those roles, counting overlaps once: at least N years is met, fewer is partial (credited with the
+  share held),
   none is not met. The evidence is the role lines themselves. See
   [Years of experience, computed in code](#years-of-experience-computed-in-code).
 - **Blind profile:** removes name, email, phone, links, home and job locations, school names and

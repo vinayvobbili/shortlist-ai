@@ -6,6 +6,7 @@ here, deterministically, so scores are auditable and weights are adjustable:
 
   score = 100 * sum(weight * credit) / sum(weight)
   weight: must_have 3, nice_to_have 1      credit: met 1, partial 0.5, not_met 0
+                                           (a partial years line: the share of the years held)
 
 A core requirement (the role's central skill, marked by the extractor) caps the score when it isn't
 met, because the weights alone let a candidate miss the job's whole point and still score well:
@@ -15,9 +16,10 @@ met, because the weights alone let a candidate miss the job's whole point and st
 The partial cap is soft so that capped jobs keep their order instead of all tying at 65; a job with a
 core partial still can't pass 73.75. The cap is recorded in the result's flags.
 
-Too few years alone don't cap: an "N+ years of X" requirement that is partial has the skill (the roles' main work
-is in X), only for less time (years_short, see years.short_of_years). It costs its half credit and no more. Not met
-(no role's main work is in X) caps as any core requirement does.
+Too few years count in proportion and never cap: an "N+ years of X" requirement that is partial has the skill (the
+roles' main work is in X), only for less time (years_short). Its credit is the share held, months over months asked
+(years_share: 5 of 10 years is 0.5, 9 of 10 is 0.9), in place of the flat 0.5; its verdict stays partial. Not met
+(no role's main work is in X) counts 0 and caps as any core requirement does.
 
 The core must-haves cap. A posting that lists every real requirement as preferred ("What you bring")
 has only generic must-haves (a degree, years), and its central skill is a core nice-to-have: then the
@@ -48,7 +50,7 @@ from .evidence import _norm, quote_in_profile
 from .prompts import SCORE_SYSTEM as SCORE_SYSTEM  # the prompts live in prompts.py; still importable from here
 from .prompts import request_blocks, resolve
 from .schema import CandidateAssessment, CandidateResult, JobSpec, RequirementAssessment, ScoredRequirement
-from .years import assess_years, min_years, short_of_years
+from .years import assess_years, min_years, short_of_years, years_share
 
 WEIGHTS = {"must_have": 3.0, "nice_to_have": 1.0}
 CREDIT = {"met": 1.0, "partial": 0.5, "not_met": 0.0}
@@ -92,6 +94,17 @@ def cappers(requirements: list[ScoredRequirement]) -> list[ScoredRequirement]:
     return [r for r in core if r.kind == "must_have"] or core
 
 
+def credit_of(requirement: ScoredRequirement) -> float:
+    """CREDIT for the verdict, or for a years line that is partial the share of the years held."""
+    if requirement.verdict == "partial":
+        share = getattr(requirement, "years_share", None)
+        if share is None:
+            share = years_share(getattr(requirement, "reasoning", ""))
+        if share is not None and share < 1:  # 1: the years were met, so the verdict came from something else
+            return share
+    return CREDIT[requirement.verdict]
+
+
 def score_of(requirements: list[ScoredRequirement], judged: Mapping[str, str] | None = None
              ) -> tuple[float, list[str]]:
     """The score of judged requirements, and a flag per core cap applied: the weighted share of credit, then
@@ -100,7 +113,7 @@ def score_of(requirements: list[ScoredRequirement], judged: Mapping[str, str] | 
     result's score is recomputed from its verdicts, with no model call, after a change to this math."""
     judged = judged or {}
     total = sum(WEIGHTS[r.kind] for r in requirements)
-    earned = sum(WEIGHTS[r.kind] * CREDIT[r.verdict] for r in requirements)
+    earned = sum(WEIGHTS[r.kind] * credit_of(r) for r in requirements)
     score = round(100 * earned / total, 1) if total else 0.0
     flags = []
     for r in cappers(requirements):
@@ -156,6 +169,8 @@ def finalize(candidate_id: str, source_file: str, job: JobSpec, profile: str,
                                         kind=req.kind, core=req.core, evidence_verified=verified,
                                         years_short=min_years(req.description) is not None
                                         and short_of_years(a.verdict, a.reasoning),
+                                        years_share=years_share(a.reasoning) if a.verdict == "partial"
+                                        and min_years(req.description) is not None else None,
                                         unverified_quotes=unverified, ignored_evidence=ignored))
 
     musts = [r for r in scored if r.kind == "must_have"]
