@@ -125,6 +125,7 @@ class RoleRelevance(BaseModel):
 class ScoredRequirement(RequirementAssessment):
     kind: Literal["must_have", "nice_to_have"]
     core: bool = False
+    years_short: bool = Field(default=False, description="Partial only because the years added up in code fall short")
     evidence_verified: bool = Field(description="The verdict stands on quotes found in the candidate profile (a quote "
                                                 "that wasn't is in unverified_quotes and doesn't count); false when "
                                                 "the verdict was downgraded for want of one")

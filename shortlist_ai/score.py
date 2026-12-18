@@ -15,6 +15,10 @@ met, because the weights alone let a candidate miss the job's whole point and st
 The partial cap is soft so that capped jobs keep their order instead of all tying at 65; a job with a
 core partial still can't pass 73.75. The cap is recorded in the result's flags.
 
+Too few years alone don't cap: an "N+ years of X" requirement that is partial has the skill (the roles' main work
+is in X), only for less time (years_short, see years.short_of_years). It costs its half credit and no more. Not met
+(no role's main work is in X) caps as any core requirement does.
+
 The core must-haves cap. A posting that lists every real requirement as preferred ("What you bring")
 has only generic must-haves (a degree, years), and its central skill is a core nice-to-have: then the
 core nice-to-haves cap, so missing that skill still costs what it should. Beside a core must-have, a core
@@ -44,7 +48,7 @@ from .evidence import _norm, quote_in_profile
 from .prompts import SCORE_SYSTEM as SCORE_SYSTEM  # the prompts live in prompts.py; still importable from here
 from .prompts import request_blocks, resolve
 from .schema import CandidateAssessment, CandidateResult, JobSpec, RequirementAssessment, ScoredRequirement
-from .years import assess_years, min_years
+from .years import assess_years, min_years, short_of_years
 
 WEIGHTS = {"must_have": 3.0, "nice_to_have": 1.0}
 CREDIT = {"met": 1.0, "partial": 0.5, "not_met": 0.0}
@@ -102,6 +106,9 @@ def score_of(requirements: list[ScoredRequirement], judged: Mapping[str, str] | 
     for r in cappers(requirements):
         verdict = judged.get(r.requirement_id, r.verdict)
         cap = CORE_CAP.get(verdict)
+        if verdict == "partial" and (getattr(r, "years_short", False)
+                                     or short_of_years(verdict, getattr(r, "reasoning", ""))):
+            cap = None
         if cap is not None and score > cap:
             capped = round(cap + (score - cap) * ABOVE_CAP[verdict], 1)
             flags.append(f"core requirement '{r.requirement_id}' {verdict.replace('_', ' ')}: "
@@ -147,6 +154,8 @@ def finalize(candidate_id: str, source_file: str, job: JobSpec, profile: str,
         scored.append(ScoredRequirement(**{**a.model_dump(), "verdict": verdict, "tier": tier,
                                            "covered_by": a.covered_by.strip() if tier == "soft" else ""},
                                         kind=req.kind, core=req.core, evidence_verified=verified,
+                                        years_short=min_years(req.description) is not None
+                                        and short_of_years(a.verdict, a.reasoning),
                                         unverified_quotes=unverified, ignored_evidence=ignored))
 
     musts = [r for r in scored if r.kind == "must_have"]

@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 from shortlist_ai.schema import CandidateAssessment, JobSpec, Requirement, RequirementAssessment
 from shortlist_ai.score import SCORE_SYSTEM, finalize, quote_in_profile, score_of
 
@@ -342,6 +344,27 @@ def test_the_job_prompt_asks_for_core_requirements():
 def test_report_marks_core_requirements():
     from shortlist_ai.report import _evidence_table
     assert "`widgets` ★ core" in "\n".join(_evidence_table(widget_result("met")))
+
+
+def test_too_few_years_alone_do_not_cap_a_core_requirement():
+    job = JobSpec(title="t", requirements=[
+        Requirement(id="widgets", description="7+ years of widget design", kind="must_have", core=True),
+        Requirement(id="sql", description="SQL", kind="must_have")])
+
+    def scored(verdict, reasoning):
+        assessment = CandidateAssessment(summary="", assessments=[
+            RequirementAssessment(requirement_id="widgets", verdict=verdict,
+                                  evidence=["widgets"] if verdict != "not_met" else [], reasoning=reasoning),
+            RequirementAssessment(requirement_id="sql", verdict="met", evidence=["SQL"], reasoning="")])
+        return finalize("c", "c.md", job, "widgets SQL", assessment)
+
+    short = scored("partial", "3 yrs 8 mos in widget design across 1 role; 7+ years required.")
+    assert short.score == 75 and short.requirements[0].years_short and not short.flags
+    assert scored("partial", "Widget work is shown only in part.").score < 70  # short on the skill: still capped
+    assert scored("not_met", "No role's main work is in widget design.").score == 40
+    stored = [SimpleNamespace(requirement_id=r.requirement_id, kind=r.kind, verdict=r.verdict, core=r.core,
+                              reasoning=r.reasoning) for r in short.requirements]
+    assert score_of(stored)[0] == 75  # a result stored before years_short says it in its reasoning
 
 
 def test_the_score_prompt_asks_for_a_tier_per_gap():

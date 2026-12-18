@@ -27,6 +27,16 @@ _YEARS = re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:\+|or more)?\s*(?:(?:-|–|to)\s*\d
 
 ROLES_SYSTEM = YEARS_SYSTEM  # the prompts live in prompts.py; still importable from here by its old name
 
+# How assess_years words a verdict it added up, so a stored result from before `years_short` still says so.
+_ADDED_UP = re.compile(r"^(?:under 1 mo|duration unknown|\d+ (?:yrs?|mos?)(?: \d+ mos?)?) in .+? across "
+                       r"\d+ roles?; \d+(?:\.\d+)?\+ years required\.", re.S)
+
+
+def short_of_years(verdict: str, reasoning: str) -> bool:
+    """Whether a verdict is partial only because the years added up in code fall short: the roles' main work is
+    in the field asked for, for less time than asked."""
+    return verdict == "partial" and bool(_ADDED_UP.match(reasoning or ""))
+
 
 def min_years(description: str) -> float | None:
     """The N in "N+ years of X" (the lower bound of a range), or None if there's no year count."""
