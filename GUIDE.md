@@ -56,9 +56,10 @@ Resumes ──► extraction (PDF/DOCX/TXT) ──► blind profile ──► ke
   its core nice-to-haves cap. `score_of` recomputes a stored result's score from its verdicts, with no
   model call, after a change to this math.
 - **Gaps come in tiers.** A requirement judged partial or not met also gets a `tier` (it never changes the
-  score): `hard` (a specific hands-on tool, skill or credential the profile lacks), `soft` (not stated, but
-  years, seniority or adjacent work would honestly cover it, with `covered_by` saying what) or `close`
-  (nearly met, a wording or evidence gap). A met requirement has none, and neither has an answer from a
+  score): `hard` (a specific tool, language, credential or named kind of experience the profile shows nothing
+  of), `soft` (not stated, but years, seniority or adjacent work would honestly cover it, with `covered_by`
+  saying what) or `close` (nearly met: the core is shown, in other words or on weaker evidence). A met requirement
+  has none, and neither has an answer from a
   prompt that doesn't ask (an edited `score_system`, a years requirement computed in code).
 - **Years of experience are added up in code.** For a requirement that states a year count
   ("3+ years of data engineering"), a separate call shows the model each role's title and work,
